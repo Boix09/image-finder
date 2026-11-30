@@ -110,3 +110,59 @@ class Thumbnailer:
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+
+def cache_report() -> dict:
+    """Taille et nombre de fichiers du cache de miniatures."""
+    directory = _cache_dir()
+    total = 0
+    count = 0
+    try:
+        entries = list(directory.rglob("*"))
+    except Exception:
+        entries = []
+    for path in entries:
+        try:
+            if path.is_file():
+                total += path.stat().st_size
+                count += 1
+        except OSError:
+            continue
+    return {"count": count, "bytes": total, "path": str(directory)}
+
+
+def purge_cache(max_bytes: int) -> dict:
+    """Supprime les miniatures les plus anciennes jusqu'a repasser sous `max_bytes`."""
+    if max_bytes <= 0:
+        return {"removed": 0, "freed": 0, "count": cache_report()["count"], "bytes": 0}
+    directory = _cache_dir()
+    try:
+        files = [entry for entry in directory.rglob("*") if entry.is_file()]
+    except Exception:
+        files = []
+    entries = []
+    total = 0
+    for path in files:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        entries.append((stat.st_mtime, stat.st_size, path))
+        total += stat.st_size
+    if total <= max_bytes:
+        report = cache_report()
+        return {"removed": 0, "freed": 0, "count": report["count"], "bytes": report["bytes"]}
+
+    entries.sort(key=lambda item: item[0])
+    removed = 0
+    freed = 0
+    for _mtime, size, path in entries:
+        if total - freed <= max_bytes:
+            break
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed += 1
+        freed += size
+    report = cache_report()
+    return {"removed": removed, "freed": freed, "count": report["count"], "bytes": report["bytes"]}

@@ -6,6 +6,11 @@ import unicodedata
 
 PROVIDER_WEIGHTS = {
     "Yandex Images": 1.0,
+    "Pinterest": 0.95,
+    "Behance": 0.90,
+    "Dribbble": 0.90,
+    "Flickr": 0.85,
+    "500px": 0.90,
     "DuckDuckGo": 1.0,
     "Openverse": 0.9,
     "Wikimedia Commons": 0.85,
@@ -142,17 +147,89 @@ def meaningful_tokens(text: str) -> set[str]:
     return expanded
 
 
-def metadata_score(title: str, rank: int, provider: str, query: str) -> float:
+# Mots qui signalent un visuel "technique" plutot qu'une photo du sujet demande.
+VISUAL_NOISE_TOKENS = {
+    "logo", "logos", "icon", "icons", "icone", "icones", "pictogramme", "pictogram",
+    "clipart", "svg", "vector", "vectoriel", "vectorielle", "emoji",
+    "diagram", "diagramme", "schema", "graphique", "chart", "carte", "map",
+    "screenshot", "capture", "captureecran", "plan", "blason", "coat", "arms",
+    "drapeau", "flag", "tampon", "stamp", "timbre", "affiche", "poster",
+}
+
+WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+def _title_words(title: str) -> list[str]:
+    """Mots significatifs du titre, dans l'ordre (sans doublon)."""
+    words: list[str] = []
+    for raw in WORD_RE.findall(title or ""):
+        token = _stem(raw)
+        if len(token) < 3 or token in STOPWORDS or token in words:
+            continue
+        words.append(token)
+    return words
+
+
+def metadata_score(
+    title: str,
+    rank: int,
+    provider: str,
+    query: str,
+    weights: dict[str, float] | None = None,
+) -> float:
     query_tokens = meaningful_tokens(query)
-    title_tokens = meaningful_tokens(title)
+    words = _title_words(title)
+    title_tokens = set(words)
+
     if query_tokens:
-        overlap = len(query_tokens & title_tokens) / len(query_tokens)
+        matched = query_tokens & title_tokens
+        # rappel : quelle part de la demande est presente dans le titre
+        recall = len(matched) / len(query_tokens)
+        # precision : quelle part du titre parle vraiment de la demande
+        precision = len(matched) / max(1, min(len(words), 8))
     else:
-        overlap = 0.5
-    phrase = 1.0 if fold(query) and fold(query) in fold(title) else 0.0
+        recall = precision = 0.5
+
+    # La correspondance exacte doit tenir sur des mots entiers : "chat" ne doit
+    # pas compter comme une phrase presente dans "chatoyant" ou "chateau".
+    folded_query = fold(query).strip()
+    folded_title = fold(title)
+    phrase = 0.0
+    lead = 0.0
+    if folded_query:
+        pattern = r"(?<![\w])" + re.escape(folded_query) + r"(?![\w])"
+        if re.search(pattern, folded_title):
+            phrase = 1.0
+            query_words = [_stem(word) for word in folded_query.split()]
+            query_words = [word for word in query_words if word]
+            if query_words:
+                for index, word in enumerate(words[:3]):
+                    if word in query_words:
+                        # le sujet est annonce des le debut du titre
+                        lead = 1.0 if index == 0 else 0.5
+                        break
+
     rank_score = max(0.0, 1.0 - (max(rank, 1) - 1) / 50.0)
-    provider_score = PROVIDER_WEIGHTS.get(provider, 0.5)
-    return 0.50 * rank_score + 0.25 * overlap + 0.10 * phrase + 0.15 * provider_score
+    table = weights if weights else PROVIDER_WEIGHTS
+    provider_score = table.get(provider, 0.5)
+
+    score = (
+        0.40 * rank_score
+        + 0.20 * recall
+        + 0.12 * precision
+        + 0.10 * phrase
+        + 0.08 * lead
+        + 0.10 * provider_score
+    )
+
+    # Un logo ou une icone ne repond presque jamais a une demande de photo
+    # (sauf si c'est explicitement demande).
+    if query_tokens and any(
+        word in VISUAL_NOISE_TOKENS for word in title_tokens
+    ) and not (title_tokens & VISUAL_NOISE_TOKENS) & query_tokens:
+        score *= 0.85
+
+    return round(score, 6)
 
 
 def matches_orientation(width: int, height: int, orientation: str) -> bool:

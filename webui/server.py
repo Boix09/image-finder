@@ -5,10 +5,14 @@ from __future__ import annotations
 import gzip
 import hmac
 import hashlib
+import ipaddress
+import os
 import secrets
 import tempfile
+import threading
+import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -16,7 +20,7 @@ from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from imagefinder import __version__
 from imagefinder.fileutil import slugify
-from imagefinder.quality import RESAMPLE
+from imagefinder.quality import PIL_AVAILABLE, RESAMPLE
 from imagefinder.service import (
     ALLOWED_ORIENTATIONS,
     ALLOWED_SOURCES,
@@ -29,7 +33,7 @@ from imagefinder.textutil import clean_query, split_folder
 from .config import WebConfig
 from .jobs import JobConflict, JobManager
 from .library import Library, LibraryError
-from .thumbs import Thumbnailer
+from .thumbs import MAX_WIDTH, MIN_WIDTH, Thumbnailer, _cache_dir, cache_report, purge_cache
 
 VERSION = __version__
 
@@ -40,6 +44,10 @@ USER_AGENT = (
 )
 CHUNK_SIZE = 64 * 1024
 CACHE_VERSION = 4
+# Les vignettes d'apercu ne doivent pas prendre la place des telechargements :
+# on limite les requetes distantes simultanees et la taille lue.
+REMOTE_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+REMOTE_THUMB_SLOTS = threading.BoundedSemaphore(3)
 
 
 class ApiError(Exception):
@@ -55,6 +63,31 @@ def _as_int(value, default: int) -> int:
         return default
 
 
+def _is_public_http_url(url: str) -> bool:
+    """Refuse les URL locales/privées (protection basique contre le SSRF)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        return False
+    host = parts.hostname.strip("[]").lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
+    )
+
+
 def create_app(
     *,
     root: str | Path | None = None,
@@ -64,7 +97,8 @@ def create_app(
     config = WebConfig(config_path, root=root)
     library = Library(config)
     thumbnails = Thumbnailer(library)
-    jobs = JobManager()
+    jobs = JobManager(journal_dir=TOOL_ROOT / ".state" / "jobs")
+    jobs.load_interrupted()
     csrf_token = secrets.token_urlsafe(28)
 
     app = Flask(__name__)
@@ -74,8 +108,38 @@ def create_app(
     app.config["IMAGE_FINDER_ROOT"] = str(library.root)
     app.config["IMAGE_FINDER_CONFIG_PATH"] = str(config.path)
 
+    def trash_count() -> int:
+        try:
+            return len(library._trash_read_entries())
+        except Exception:
+            return 0
+
+    def cache_purge(*, persist: bool = True) -> dict:
+        """Vide les plus anciennes miniatures si le cache depasse la limite configuree."""
+        limit = max(0, int(config.cache_max_mb)) * 1024 * 1024
+        result = purge_cache(limit)
+        if persist:
+            library._invalidate()
+        return result
+
+    last_purge = {"at": 0.0}
+
+    def _maybe_purge_cache() -> None:
+        """Purge le cache de vignettes au plus une fois par 5 minutes."""
+        now = time.time()
+        if now - last_purge["at"] < 300:
+            return
+        last_purge["at"] = now
+        limit = max(0, int(config.cache_max_mb)) * 1024 * 1024
+        if limit <= 0:
+            return
+        report = cache_report()
+        if report["bytes"] > limit:
+            purge_cache(limit)
+
     def state_payload() -> dict:
         summary = library.summary()
+        _maybe_purge_cache()
         try:
             cache = library.cache_stats()
         except Exception:
@@ -100,7 +164,12 @@ def create_app(
             "inbox_mode": library.config.inbox_mode,
             "inbox_folder": library.config.inbox_folder,
             "preview_enabled": library.config.preview_enabled,
+            "cache_max_mb": library.config.cache_max_mb,
+            "trash_days": library.config.trash_days,
+            "trash_count": trash_count(),
+            "interrupted_jobs": jobs.interrupted(),
             "api_keys_configured": library.config.api_keys_configured,
+            "unsplash_key_configured": bool(library.config.api_keys.get("unsplash", "")),
         }
 
     def json_payload() -> dict:
@@ -152,8 +221,10 @@ def create_app(
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
 
         # Compression gzip pour les réponses JSON/HTML textuelles
+        accepts_gzip = "gzip" in (request.headers.get("Accept-Encoding") or "").lower()
         if (
-            response.status_code == 200
+            accepts_gzip
+            and response.status_code == 200
             and response.content_type
             and (
                 "application/json" in response.content_type
@@ -174,13 +245,19 @@ def create_app(
             except Exception:
                 pass
 
-        if request.path == "/" or request.path.startswith("/api/"):
+        # Les miniatures et les images gardent leur cache long : ces tests passent
+        # avant la regle generale /api/ (sinon ils ne seraient jamais atteints).
+        path = request.path
+        if path == "/" or (path.startswith("/api/") and not path.startswith(("/api/thumb", "/api/image"))):
             response.headers.setdefault("Cache-Control", "no-store")
-        elif request.path.startswith("/static/"):
+        elif response.status_code != 200:
+            # Jamais de cache long sur une erreur (sinon l'erreur reste collee)
+            response.headers.setdefault("Cache-Control", "no-store")
+        elif path.startswith("/static/"):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
-        elif request.path.startswith("/api/thumb"):
+        elif path.startswith("/api/thumb"):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
-        elif request.path.startswith("/api/image"):
+        elif path.startswith("/api/image"):
             response.headers.setdefault("Cache-Control", "public, max-age=3600")
         return response
 
@@ -235,23 +312,35 @@ def create_app(
         folder = (request.args.get("folder") or "").strip()
         page = _as_int(request.args.get("page"), 1)
         page_size = _as_int(request.args.get("page_size"), 50)
+        query = (request.args.get("q") or "").strip()[:200]
+        sort = (request.args.get("sort") or "recent").strip().lower()
+        if sort not in {"recent", "oldest", "name", "size"}:
+            sort = "recent"
         if page < 1:
             page = 1
         if page_size < 1 or page_size > 200:
             page_size = 50
 
-        total = library.images_count(folder)
+        # Le filtre et le tri portent sur toute la bibliotheque, pas seulement
+        # sur la page affichee (sinon le champ de recherche ne voit qu'une page).
+        filtered = library.images(folder, query=query, sort=sort)
+        total = len(filtered)
+        folder_total = library.images_count(folder)
         total_pages = max(1, (total + page_size - 1) // page_size)
         if page > total_pages:
             page = total_pages
 
-        images = library.images(folder, page=page, page_size=page_size)
+        start = (page - 1) * page_size
+        images = filtered[start: start + page_size]
         return jsonify(
             ok=True,
             folder=folder,
+            query=query,
+            sort=sort,
             page=page,
             page_size=page_size,
             total=total,
+            folder_total=folder_total,
             total_pages=total_pages,
             has_prev=page > 1,
             has_next=page < total_pages,
@@ -278,7 +367,7 @@ def create_app(
     @app.get("/api/thumb")
     def api_thumb():
         relative = request.args.get("path") or ""
-        width = _as_int(request.args.get("w"), 480)
+        width = max(MIN_WIDTH, min(MAX_WIDTH, _as_int(request.args.get("w"), 480)))
 
         if relative.startswith("http://") or relative.startswith("https://"):
             return _thumb_from_url(relative, width)
@@ -293,6 +382,10 @@ def create_app(
 
     def _thumb_from_url(url: str, width: int) -> Response:
         """Telecharge une image distante, cree une miniature et la sert avec cache."""
+        if not _is_public_http_url(url):
+            raise ApiError("URL d'image distante invalide", 400)
+
+        width = max(MIN_WIDTH, min(MAX_WIDTH, int(width or 480)))
         digest = hashlib.sha1(f"{url}|{width}|v{CACHE_VERSION}".encode("utf-8")).hexdigest()
         cache_dir = _cache_dir()
         folder = cache_dir / digest[:2]
@@ -305,34 +398,51 @@ def create_app(
                 max_age=31536000,
             )
 
+        acquired = REMOTE_THUMB_SLOTS.acquire(timeout=6)
         try:
+            if not acquired:
+                # Trop de vignettes en cours : on degrade au lieu de bloquer un thread
+                raise RuntimeError("trop de vignettes distantes simultanees")
+            folder.mkdir(parents=True, exist_ok=True)
             with requests.Session() as session:
                 session.headers.update(
                     {
-                        "User-Agent": USER_AGENT if "USER_AGENT" in dir() else "Mozilla/5.0",
+                        "User-Agent": USER_AGENT,
                         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
                     }
                 )
-                with session.get(url, stream=True, timeout=(10, 20)) as response:
+                with session.get(url, stream=True, timeout=(4, 8)) as response:
                     response.raise_for_status()
                     content_type = (
                         response.headers.get("Content-Type", "").split(";")[0].strip().lower()
                     )
                     if not content_type.startswith("image/"):
                         raise ValueError(f"le contenu n'est pas une image ({content_type})")
-                    temporary = folder / f".{digest[2:]}.tmp"
-                    folder.mkdir(parents=True, exist_ok=True)
+                    announced = int(response.headers.get("Content-Length") or 0)
+                    if announced > REMOTE_IMAGE_MAX_BYTES:
+                        raise ValueError("image distante trop volumineuse")
+                    temporary = folder / f".{digest[2:]}.{os.getpid()}.tmp"
                     try:
+                        written = 0
                         with temporary.open("wb") as file:
                             for chunk in response.iter_content(CHUNK_SIZE):
-                                if chunk:
-                                    file.write(chunk)
+                                if not chunk:
+                                    continue
+                                written += len(chunk)
+                                if written > REMOTE_IMAGE_MAX_BYTES:
+                                    raise ValueError("image distante trop volumineuse")
+                                file.write(chunk)
+                        if written == 0:
+                            raise ValueError("fichier vide")
                         if not PIL_AVAILABLE:
-                            return send_file(
-                                temporary,
+                            content = temporary.read_bytes()
+                            return Response(
+                                content,
                                 mimetype=content_type or "application/octet-stream",
-                                conditional=True,
-                                max_age=31536000,
+                                headers={
+                                    "Cache-Control": "public, max-age=86400",
+                                    "Content-Length": str(len(content)),
+                                },
                             )
                         from PIL import Image, ImageOps
                         with Image.open(temporary) as image:
@@ -371,6 +481,9 @@ def create_app(
                     max_age=60,
                 )
             return Response("", status=204)
+        finally:
+            if acquired:
+                REMOTE_THUMB_SLOTS.release()
 
 
     def _image_response(relative: str, *, attachment: bool):
@@ -436,6 +549,133 @@ def create_app(
             )
         else:
             raise ApiError(f"destination invalide : {destination}")
+
+    # ── Corbeille ────────────────────────────────────────────────
+    @app.get("/api/trash")
+    def api_trash_list():
+        return jsonify(ok=True, **library.list_trash())
+
+    @app.get("/api/trash/thumb")
+    def api_trash_thumb():
+        entry_id = request.args.get("id") or ""
+        path = library.trash_image_path(entry_id)
+        return send_file(path, conditional=True, max_age=3600)
+
+    @app.post("/api/trash/restore")
+    def api_trash_restore():
+        payload = json_payload()
+        ids = payload.get("ids")
+        if isinstance(ids, list) and ids:
+            restored = []
+            errors = []
+            for entry_id in ids:
+                try:
+                    restored.append(library.restore_trash(str(entry_id))["restored"])
+                except LibraryError as exc:
+                    errors.append(f"{entry_id}: {exc}")
+            return jsonify(ok=True, restored=restored, errors=errors)
+        entry_id = str(payload.get("id") or "")
+        if not entry_id:
+            raise ApiError("identifiant de corbeille manquant")
+        return jsonify(ok=True, **library.restore_trash(entry_id))
+
+    @app.post("/api/trash/empty")
+    def api_trash_empty():
+        if jobs.active():
+            raise JobConflict("attendez la fin de la recherche avant de vider la corbeille")
+        return jsonify(ok=True, **library.empty_trash())
+
+    # ── Doublons ─────────────────────────────────────────────────
+    @app.get("/api/duplicates")
+    def api_duplicates():
+        return jsonify(ok=True, **library.find_duplicates())
+
+    # ── Titres et renommage ──────────────────────────────────────
+    @app.patch("/api/images")
+    def api_image_update():
+        payload = json_payload()
+        path = str(payload.get("path") or "")
+        title = payload.get("title")
+        if not path or title is None:
+            raise ApiError("chemin et titre requis")
+        if len(str(title)) > 200:
+            raise ApiError("titre trop long (200 caracteres max)")
+        return jsonify(ok=True, **library.set_title(path, str(title)))
+
+    @app.post("/api/rename-selection")
+    def api_rename_selection():
+        if jobs.active():
+            raise JobConflict("attendez la fin de la recherche avant de renommer une selection")
+        payload = json_payload()
+        paths = payload.get("paths") or []
+        base = payload.get("base") or ""
+        if not isinstance(paths, list) or not paths:
+            raise ApiError("aucune image selectionnee")
+        if not str(base).strip():
+            raise ApiError("indiquez un nom de base (ex. : chats)")
+        return jsonify(ok=True, **library.rename_selection(paths, str(base)))
+
+    # ── Rangement de l'inbox ─────────────────────────────────────
+    @app.get("/api/inbox/plan")
+    def api_inbox_plan():
+        return jsonify(ok=True, **library.inbox_plan())
+
+    # ── Avis utilisateur (poids des sources) ─────────────────────
+    @app.post("/api/feedback")
+    def api_feedback():
+        payload = json_payload()
+        provider = str(payload.get("provider") or "")
+        verdict = str(payload.get("verdict") or "")
+        try:
+            from imagefinder import feedback as _feedback
+
+            result = _feedback.record(provider, verdict)
+        except ValueError as exc:
+            raise ApiError(str(exc)) from exc
+        return jsonify(ok=True, **result)
+
+    @app.get("/api/feedback")
+    def api_feedback_get():
+        from imagefinder import feedback as _feedback
+
+        return jsonify(ok=True, weights=_feedback.weights(), deltas=_feedback.deltas())
+
+    @app.delete("/api/feedback")
+    def api_feedback_reset():
+        from imagefinder import feedback as _feedback
+
+        return jsonify(ok=True, **_feedback.reset())
+
+    # ── Reglages (cache, corbeille) ──────────────────────────────
+    @app.post("/api/config/limits")
+    def api_config_limits():
+        payload = json_payload()
+        changed = {}
+        if "cache_max_mb" in payload:
+            try:
+                library.config.set_cache_max_mb(int(payload["cache_max_mb"]))
+                changed["cache_max_mb"] = library.config.cache_max_mb
+            except (TypeError, ValueError) as exc:
+                raise ApiError("cache_max_mb invalide") from exc
+        if "trash_days" in payload:
+            try:
+                library.config.set_trash_days(int(payload["trash_days"]))
+                changed["trash_days"] = library.config.trash_days
+            except (TypeError, ValueError) as exc:
+                raise ApiError("trash_days invalide") from exc
+        if not changed:
+            raise ApiError("aucun reglage fourni")
+        return jsonify(ok=True, **changed)
+
+    @app.post("/api/inbox/tidy")
+    def api_inbox_tidy():
+        if jobs.active():
+            raise JobConflict("attendez la fin de la recherche avant de ranger l'inbox")
+        return jsonify(ok=True, **library.tidy_inbox())
+
+    @app.get("/api/cache/stats/auto")
+    def api_cache_auto():
+        return jsonify(ok=True, **cache_purge(persist=False))
 
     @app.post("/api/move-selection")
     def api_move_selection():
@@ -531,16 +771,32 @@ def create_app(
     @app.post("/api/config/api-key")
     def api_config_api_key():
         payload = json_payload()
-        provider = payload.get("provider") or ""
-        key = payload.get("key") or ""
+        provider = str(payload.get("provider") or "").strip().lower()
+        key = payload.get("key")
+        if key is None:
+            # compatibilite : ancien client qui envoyait {unsplash_access_key: "..."}
+            legacy = payload.get("unsplash_access_key")
+            if legacy is not None and not provider:
+                provider, key = "unsplash", legacy
         if provider not in library.config.api_keys:
             raise ApiError("source inconnue pour cle API")
-        library.config.set_api_key(provider, key)
+        library.config.set_api_key(provider, str(key or ""))
         return jsonify(
             ok=True,
             provider=provider,
             configured=bool(library.config.api_keys.get(provider, "")),
         )
+
+    @app.post("/api/config/unsplash")
+    def api_config_unsplash():
+        """Alias historique conserve pour les clients deja ouverts."""
+        payload = json_payload()
+        key = payload.get("unsplash_access_key")
+        if key is None:
+            key = payload.get("key") or ""
+        library.config.set_api_key("unsplash", str(key or ""))
+        configured = bool(library.config.api_keys.get("unsplash", ""))
+        return jsonify(ok=True, provider="unsplash", configured=configured)
 
     @app.post("/api/root")
     def api_root():
@@ -641,18 +897,21 @@ def create_app(
         folder = requested_folder or detected or slugify(cleaned)
         folder = library.validate_folder_name(folder)
 
-        inbox_mode = bool(library.config.inbox_mode) and bool(requested_folder)
+        # Mode inbox : sans dossier explicite, la recherche tombe dans inbox/<sujet>.
         inbox_folder = library.config.inbox_folder
+        inbox_mode = bool(library.config.inbox_mode) and not requested_folder
+        target_folder = folder
 
         if inbox_mode:
             output_dir = str(library.root / inbox_folder / slugify(cleaned))
+            target_folder = inbox_folder
         else:
             library.ensure_folder(folder)
             output_dir = str(library.root / folder)
 
         job = jobs.submit(
             request=query,
-            folder=folder,
+            folder=target_folder,
             output_dir=output_dir,
             limit=limit,
             source=source,
@@ -689,5 +948,12 @@ def create_app(
         if job is None:
             raise ApiError("tache deja en cours", 409)
         return jsonify(ok=True, job=job), 202
+
+    # Au demarrage : purge des vieilles miniatures et de la corbeille expiree
+    try:
+        cache_purge()
+        library.list_trash(days=max(0, int(config.trash_days)))
+    except Exception:
+        pass
 
     return app

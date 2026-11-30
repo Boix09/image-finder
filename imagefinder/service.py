@@ -9,6 +9,7 @@ Aucune dependance a argparse ou a la console.
 import contextlib
 import io
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -16,7 +17,6 @@ from typing import Callable
 
 from .downloader import download_candidates, finalize_selection, pick_best
 from .fileutil import safe_dirname, slugify
-from .quality import PIL_AVAILABLE
 from .report import write_gallery, write_manifest
 from .sources import search_images
 from .textutil import clean_query, matches_orientation, split_folder
@@ -24,7 +24,11 @@ from .textutil import clean_query, matches_orientation, split_folder
 DEFAULT_LIMIT = 10
 MAX_LIMIT = 60
 DEFAULT_SOURCE = "all"
-ALLOWED_SOURCES = ("all", "yandex", "commons", "ddg", "openverse", "unsplash", "pexels", "pixabay", "nasa", "metmuseum", "loc", "smithsonian", "freeimagedomain", "brave")
+ALLOWED_SOURCES = (
+    "all", "yandex", "commons", "pinterest", "behance", "dribbble", "flickr",
+    "500px", "ddg", "openverse", "unsplash", "pexels", "pixabay", "nasa",
+    "metmuseum", "loc", "smithsonian", "freeimagedomain", "brave",
+)
 ALLOWED_ORIENTATIONS = ("any", "landscape", "portrait", "square")
 
 # Tout reste dans le dossier du programme (voir TOOL_ROOT).
@@ -81,6 +85,31 @@ def resolve_destination(
     return query, destination, folder
 
 
+COMMONS_WIDTH_RE = re.compile(r"/thumb/(.+?)/(\d+)px-")
+PREVIEW_WIDTH = 260
+PREVIEW_LIMIT = 24
+
+
+def preview_url(candidate) -> str:
+    """URL la plus legere pour l'apercu (miniature du fournisseur si possible).
+
+    Evite de telecharger l'image complete (plusieurs Mo) juste pour une vignette :
+    c'est ce qui ralentissait la recherche pendant l'apercu.
+    """
+    thumbnail = (candidate.thumbnail or "").strip()
+    image_url = (candidate.image_url or "").strip()
+    if thumbnail and thumbnail != image_url:
+        return thumbnail
+    # Wikimedia Commons : l'URL contient la largeur demandee, on la reduit.
+    if "wikipedia/commons/thumb/" in image_url or "upload.wikimedia.org" in image_url:
+        match = COMMONS_WIDTH_RE.search(image_url)
+        if match and int(match.group(2)) > PREVIEW_WIDTH:
+            return COMMONS_WIDTH_RE.sub(
+                f"/thumb/{match.group(1)}/{PREVIEW_WIDTH}px-", image_url, count=1
+            )
+    return image_url
+
+
 def _candidate_payload(candidate) -> dict:
     return {
         "title": candidate.title,
@@ -88,6 +117,7 @@ def _candidate_payload(candidate) -> dict:
         "width": candidate.width,
         "height": candidate.height,
         "image_url": candidate.image_url,
+        "thumb_url": preview_url(candidate),
         "page_url": candidate.source_page,
         "license": candidate.license,
         "score": round(candidate.meta_score, 4),
@@ -104,6 +134,8 @@ def _image_payload(item) -> dict:
         "provider": candidate.provider,
         "page_url": candidate.source_page,
         "image_url": item.used_url,
+        "original_image_url": candidate.image_url,
+        "thumbnail_used": item.used_thumbnail,
         "width": width,
         "height": height,
         "bytes": item.bytes,
@@ -179,7 +211,13 @@ def run_download(
         progress=4,
     )
     with contextlib.redirect_stdout(log_buffer):
-        candidates, source_errors = search_images(query, source, limit)
+        try:
+            from . import feedback as _feedback
+
+            weights = _feedback.weights()
+        except Exception:
+            weights = None
+        candidates, source_errors = search_images(query, source, limit, weights)
         _emit(
             progress,
             stage="search",
@@ -207,7 +245,11 @@ def run_download(
             stage="preview",
             message=f"{len(filtered)} image(s) trouvee(s)",
             progress=20,
-            preview=[_candidate_payload(c) for c in filtered],
+            # Seules les premieres vignettes sont affichees : inutile d'envoyer
+            # tout le lot (JSON plus leger, moins de requetes de vignettes).
+            preview=[
+                _candidate_payload(c) for c in filtered[: PREVIEW_LIMIT]
+            ],
         )
 
         if not filtered:
@@ -279,7 +321,7 @@ def _download(
     destination: Path,
     filtered: list,
     limit: int,
-    source: str,
+    source: str | list[str],
     orientation: str,
     min_side: int,
     max_mb: float,
