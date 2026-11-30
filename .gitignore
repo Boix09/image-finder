@@ -25,3 +25,6 @@ Thumbs.db
 
 # Reglages issus des avis utilisateur
 provider_weights.json
+
+# Raccourcis Windows
+*.lnk
