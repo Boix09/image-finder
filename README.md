@@ -126,7 +126,7 @@ python image_finder.py --file urls.txt -o images
 |---|---|
 | `-o, --output` | dossier de destination |
 | `-n, --limit` | nombre d'images a garder (1 a 60, defaut 10) |
-| `-s, --source` | `all` (Yandex + Commons), `yandex`, `commons`, `ddg`, `openverse` |
+| `-s, --source` | `all` (Yandex + Commons + Unsplash), `yandex`, `commons`, `pinterest`, `ddg`, `openverse`, `unsplash`, `pexels`, `pixabay`, `nasa`, `metmuseum`, `loc`, `smithsonian`, `freeimagedomain`, `brave` |
 | `-j, --workers` | telechargements simultanes (defaut 6) |
 | `--min-side` | petit cote minimum en pixels (defaut 700, `0` desactive) |
 | `--max-mb` | taille maximale par image (defaut 25 Mo) |
@@ -189,26 +189,107 @@ python web_app.py --host 0.0.0.0 --port 8420 --password "votre-secret"
 ```
 
 L'interface inclut :
-- une grande barre de recherche avec suggestions,
-- la creation de dossiers depuis l'interface (crees automatiquement sur disque),
+- une grande barre de recherche avec suggestions et **historique** des dernieres requetes,
+- la creation et le **renommage** de dossiers (bouton au survol, double-clic ou touche `F2`),
+- la destination **Automatique** par defaut (dossier = sujet recherche), modifiable au besoin,
+- un bouton **Relancer la recherche** sur un dossier (rejoue la requete d'origine),
 - un bouton **Parcourir** pour choisir visuellement le repertoire racine (Chrome/Edge récents),
 - le changement de repertoire racine,
-- une galerie avec miniatures, filtre et tri,
-- un aperçu (lightbox) avec telechargement et suppression,
-- un bouton corbeille visible au survol sur chaque image,
-- un suivi de progression des recherches en temps reel.
+- une galerie en **vue grille ou liste**, filtre et tri (appliques a toute la bibliotheque),
+- un aperçu (lightbox) avec edition du **titre**, telechargement, suppression et avis 👍/👎
+  sur la source (qui ajuste le poids des sources),
+- une **corbeille** : les suppressions sont recuperables (`Annuler` dans la notification,
+  ou depuis le panneau Corbeille), purge automatique apres 7 jours,
+- la detection de **doublons visuels** dans toute la bibliotheque, avec envoi vers la corbeille,
+- une selection multiple : copie vers un dossier, deplacement depuis l'inbox,
+  **renommage en lot** (`nom-01.jpg`, `nom-02.jpg`…) et suppression,
+- un bouton **Ranger l'inbox** (classe les images posees a plat par sujet),
+- un suivi de progression des recherches en temps reel, avec un apercu des
+  resultats qui utilise les miniatures des sources (il ne ralentit pas les
+  telechargements) et une **notification** a la fin de la recherche,
+- des raccourcis : `/` ou `Ctrl+K` (recherche), `Ctrl+A` (tout selectionner),
+  `Suppr` (corbeille), `Espace` (aperçu), fleches (navigation dans l'aperçu).
+
+### Sources disponibles
+
+`yandex`, `commons`, `pinterest`, `behance`, `dribbble`, `flickr`, `500px`,
+`ddg`, `openverse`, `unsplash`, `pexels`, `pixabay`, `nasa`, `metmuseum`,
+`loc`, `smithsonian`, `freeimagedomain`, `brave` — et `all` (Yandex + Commons + Unsplash).
+
+Les sources `pinterest`, `behance`, `dribbble`, `flickr` et `500px` passent par
+l'index de Yandex avec un filtre `site:` (ces sites n'offrent pas d'API de
+recherche d'images ouverte). A cocher explicitement : elles ne font pas partie de `all`.
+
+### Reglages (`web_config.json`)
+
+| Cle | Role |
+|---|---|
+| `root` | dossier de la bibliotheque |
+| `inbox_mode`, `inbox_folder` | mode de tri avant rangement |
+| `preview_enabled` | aperçu pendant la recherche |
+| `cache_max_mb` | taille max du cache de miniatures (purge automatique, 500 par defaut) |
+| `trash_days` | duree de conservation dans la corbeille (7 par defaut) |
+| `api_keys` | cles Unsplash / Pexels / Pixabay / Smithsonian / Brave |
+
+### Mode Inbox
+
+Quand la case **Mode Inbox** est cochee, chaque recherche range ses images dans
+`<bibliotheque>/inbox/<sujet>/`. On trie ensuite depuis l'interface avec
+« Deplacer vers ce dossier ».
+
+### Ranger une inbox deja remplie
+
+Si des images se retrouvent posees a plat dans `inbox/`, un utilitaire les
+regroupe par sujet (deduit du nom de fichier, ex. `03_pc-gamer_1920x1080.jpg`
+-> `inbox/pc-gamer/`) :
+
+```bat
+python trier_inbox.py            REM simulation : affiche le plan
+python trier_inbox.py --apply    REM deplace les fichiers (rien n'est supprime)
+```
+
+Les `manifest.json` et `index.html` des dossiers concernes sont mis a jour au passage.
 
 ## Utiliser avec un autre client MCP
 
 - **Yandex Images** : classement par popularite, mais peut limiter les requetes
   ou demander un captcha.
 - **Wikimedia Commons** : source fiable avec auteur et licence.
+- **Pinterest** : pas d'API de recherche publique (la recherche anonyme renvoie une
+  liste vide). La source interroge Yandex avec le filtre `site:pinterest.com`, puis
+  ne garde que les epingles. Les images sont des contenus d'auteurs : verifiez les
+  droits avant reutilisation. Utile pour les visuels « inspiration » ; les apercus
+  utilisent la variante 236px de Pinterest, donc ils ne ralentissent pas la recherche.
 - **DuckDuckGo** : experimental, peut imposer un challenge anti-robot.
 - **Openverse** : necessite un jeton `OPENVERSE_ACCESS_TOKEN`.
 
 Les images trouvees via Yandex peuvent etre protegees par le droit d'auteur.
 Verifie le `manifest.json` avant toute reutilisation. Utilise
 `--source commons` pour privilegier les images librement reutilisables.
+
+## Tests automatises
+
+```bat
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+Les tests couvrent la fusion des manifests, la galerie, le score de pertinence
+et le choix des vignettes, la corbeille, les doublons, le renommage, le rangement
+de l'inbox, les routes de l'interface web (CSRF, filtre/tri, avis) et le journal
+des recherches (reprise apres redemarrage).
+
+## Docker (acces distant)
+
+```bat
+set IMAGE_FINDER_WEB_PASSWORD=un-secret
+docker compose up --build
+```
+
+L'interface est exposee sur `http://<machine>:8420/`, les images et la configuration
+sont conservees dans `./data`. Pour un acces depuis l'exterieur, placez un tunnel
+devant (Cloudflare Tunnel, Tailscale) ou un reverse proxy HTTPS : ne publiez pas
+l'application sans mot de passe.
 
 ## Partager le projet / GitHub
 

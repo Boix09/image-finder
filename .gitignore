@@ -19,3 +19,9 @@ web_config.json
 *.log
 .DS_Store
 Thumbs.db
+
+# Etat local (journal des recherches)
+.state/
+
+# Reglages issus des avis utilisateur
+provider_weights.json

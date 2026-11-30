@@ -28,6 +28,11 @@ SOURCE_LABELS = {
     "all": "Toutes les sources",
     "yandex": "Yandex Images",
     "commons": "Wikimedia Commons",
+    "pinterest": "Pinterest (via Yandex)",
+    "behance": "Behance (via Yandex)",
+    "dribbble": "Dribbble (via Yandex)",
+    "flickr": "Flickr (via Yandex)",
+    "500px": "500px (via Yandex)",
     "ddg": "DuckDuckGo (experimental)",
     "openverse": "Openverse (jeton requis)",
     "unsplash": "Unsplash (cle API requise)",
@@ -63,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-n", "--limit", type=int, default=10, help="nombre d'images a garder (defaut : 10, max : 60)")
     parser.add_argument(
         "-s", "--source",
-        choices=["all", "yandex", "commons", "ddg", "openverse", "unsplash", "pexels", "pixabay", "nasa", "metmuseum", "loc", "smithsonian", "freeimagedomain", "brave"], default="all",
+        choices=["all", "yandex", "commons", "pinterest", "behance", "dribbble", "flickr", "500px", "ddg", "openverse", "unsplash", "pexels", "pixabay", "nasa", "metmuseum", "loc", "smithsonian", "freeimagedomain", "brave"], default="all",
         help="source(s) d'images (defaut : all = Yandex + Commons)",
     )
     parser.add_argument("-j", "--workers", type=int, default=6, help="telechargements simultanes (defaut : 6)")

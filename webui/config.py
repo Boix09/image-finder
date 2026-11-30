@@ -16,6 +16,8 @@ DEFAULT_PORT = 8420
 DEFAULT_INBOX_MODE = False
 DEFAULT_INBOX_FOLDER = "inbox"
 DEFAULT_PREVIEW_ENABLED = True
+DEFAULT_CACHE_MAX_MB = 500
+DEFAULT_TRASH_DAYS = 7
 
 # Sources qui requient une cle API
 API_KEY_SOURCES = ("unsplash", "pexels", "pixabay", "smithsonian", "brave")
@@ -50,6 +52,8 @@ class WebConfig:
         self._inbox_mode = DEFAULT_INBOX_MODE
         self._inbox_folder = DEFAULT_INBOX_FOLDER
         self._preview_enabled = DEFAULT_PREVIEW_ENABLED
+        self._cache_max_mb = DEFAULT_CACHE_MAX_MB
+        self._trash_days = DEFAULT_TRASH_DAYS
         self._api_keys: dict[str, str] = {source: "" for source in API_KEY_SOURCES}
         self.load()
 
@@ -80,6 +84,14 @@ class WebConfig:
     @property
     def preview_enabled(self) -> bool:
         return self._preview_enabled
+
+    @property
+    def cache_max_mb(self) -> int:
+        return self._cache_max_mb
+
+    @property
+    def trash_days(self) -> int:
+        return self._trash_days
 
     @property
     def unsplash_access_key(self) -> str:
@@ -119,6 +131,12 @@ class WebConfig:
         raw_preview = data.get("preview_enabled")
         if isinstance(raw_preview, bool):
             self._preview_enabled = raw_preview
+        raw_cache = data.get("cache_max_mb")
+        if isinstance(raw_cache, int) and raw_cache >= 0:
+            self._cache_max_mb = raw_cache
+        raw_trash = data.get("trash_days")
+        if isinstance(raw_trash, int) and raw_trash >= 0:
+            self._trash_days = raw_trash
         raw_keys = data.get("api_keys")
         if isinstance(raw_keys, dict):
             for source in API_KEY_SOURCES:
@@ -171,6 +189,8 @@ class WebConfig:
             "inbox_mode": self._inbox_mode,
             "inbox_folder": self._inbox_folder,
             "preview_enabled": self._preview_enabled,
+            "cache_max_mb": self._cache_max_mb,
+            "trash_days": self._trash_days,
             "api_keys": dict(self._api_keys),
         }
         descriptor, temporary = tempfile.mkstemp(
@@ -216,6 +236,16 @@ class WebConfig:
 
     def set_preview_enabled(self, enabled: bool, *, persist: bool = True) -> None:
         self._preview_enabled = bool(enabled)
+        if persist:
+            self.save()
+
+    def set_cache_max_mb(self, value: int, *, persist: bool = True) -> None:
+        self._cache_max_mb = max(0, int(value))
+        if persist:
+            self.save()
+
+    def set_trash_days(self, value: int, *, persist: bool = True) -> None:
+        self._trash_days = max(0, int(value))
         if persist:
             self.save()
 

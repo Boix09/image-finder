@@ -602,6 +602,7 @@ img {
   background: rgba(139, 92, 246, 0.14);
 }
 
+.folder-rename,
 .folder-delete {
   width: 24px;
   height: 24px;
@@ -617,12 +618,20 @@ img {
   transition: opacity 0.18s ease, transform 0.18s ease, background-color 0.18s ease, color 0.18s ease;
 }
 
+.folder-rename .icon,
 .folder-delete .icon {
   width: 14px;
   height: 14px;
 }
 
+.folder-rename:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.folder-item:hover .folder-rename,
 .folder-item:hover .folder-delete,
+.folder-item:focus-within .folder-rename,
 .folder-item:focus-within .folder-delete {
   opacity: 1;
   transform: scale(1);
@@ -2918,6 +2927,29 @@ body.lightbox-open {
   white-space: nowrap;
 }
 
+.collapsible .field-body input {
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-0);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.field-label-text {
+  color: var(--faint);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.btn-small {
+  padding: 5px 11px;
+  font-size: 0.76rem;
+  border-radius: 8px;
+}
+
 /* ------------------------------------------------------------
    Barre de deplacement depuis l'inbox
    ------------------------------------------------------------ */
@@ -3219,4 +3251,249 @@ body.lightbox-open {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------
+   Historique des recherches
+   ------------------------------------------------------------ */
+
+.history-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 4px 0;
+  font-size: 0.78rem;
+}
+
+.history-items {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.history-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-1);
+  color: var(--text-soft);
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.history-chip:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* ------------------------------------------------------------
+   Vue liste / grille
+   ------------------------------------------------------------ */
+
+.view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+
+.view-toggle .icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.view-toggle .icon-btn.is-active {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.gallery.is-list {
+  display: block;
+  padding: 0;
+}
+
+.gallery.is-list .card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+
+.gallery.is-list .card-media {
+  width: 84px;
+  height: 64px;
+  flex: none;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.gallery.is-list .card-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gallery.is-list .card-actions {
+  position: static;
+  opacity: 1;
+  transform: none;
+  background: none;
+  margin-left: auto;
+}
+
+.gallery.is-list .card-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+}
+
+.gallery.is-list .card-info {
+  flex: 1;
+}
+
+.gallery.is-list .card-checkbox-wrap {
+  position: static;
+  transform: none;
+}
+
+/* ------------------------------------------------------------
+   Corbeille / doublons
+   ------------------------------------------------------------ */
+
+.dialog-wide .modal {
+  width: min(920px, 94vw);
+}
+
+.trash-list,
+.duplicates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow: auto;
+  margin: 6px 0 10px;
+}
+
+.trash-item,
+.duplicate-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+
+.trash-item img,
+.duplicate-group img {
+  width: 54px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex: none;
+}
+
+.trash-item .meta,
+.duplicate-group .meta {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--text-soft);
+}
+
+.trash-item .meta strong,
+.duplicate-group .meta strong {
+  display: block;
+  color: var(--text);
+  font-size: 0.82rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.duplicate-group .thumbs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.duplicates-empty {
+  padding: 14px;
+  text-align: center;
+  color: var(--text-soft);
+  font-size: 0.82rem;
+}
+
+/* ------------------------------------------------------------
+   Lightbox : titre + avis
+   ------------------------------------------------------------ */
+
+.lightbox-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 4px 6px;
+}
+
+.lightbox-edit .text-input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.feedback {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.feedback-label {
+  font-size: 0.72rem;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.feedback-btn {
+  width: 30px;
+  height: 30px;
+  font-size: 0.95rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.feedback-btn:hover {
+  background: var(--surface-3);
+}
+
+.toast-action {
+  margin-left: 8px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--surface-3);
 }

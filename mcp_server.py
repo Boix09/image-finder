@@ -35,6 +35,7 @@ try:
 except Exception:
     SERVER_VERSION = "0.0.0"
 DEFAULT_PROTOCOL = "2024-11-05"
+SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 INSTRUCTIONS = (
     "Image Finder recherche des images EXISTANTES sur Internet (popularite, "
@@ -219,8 +220,10 @@ def _call_tool(name: str, arguments: dict) -> dict:
 def dispatch(method: str, params: dict) -> dict | None:
     if method == "initialize":
         requested = str((params or {}).get("protocolVersion") or DEFAULT_PROTOCOL)
+        # On repond avec une version que le serveur sait vraiment parler.
+        version = requested if requested in SUPPORTED_PROTOCOLS else DEFAULT_PROTOCOL
         return {
-            "protocolVersion": requested,
+            "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": INSTRUCTIONS,

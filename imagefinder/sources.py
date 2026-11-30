@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
@@ -36,6 +37,31 @@ class Candidate:
     creator: str = ""
     thumbnail: str = ""
     meta_score: float = 0.0
+
+
+
+def _get(url: str, *, params=None, headers=None, timeout=TIMEOUT, attempts: int = 2):
+    """GET avec une nouvelle tentative sur les timeouts et erreurs 5xx.
+
+    Les sources d'images sont regulierement lentes : un seul echec reseau ne doit
+    pas faire echouer toute la recherche.
+    """
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            response = requests.get(url, params=params, headers=headers, timeout=timeout)
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            last_error = exc
+            if attempt + 1 < attempts:
+                time.sleep(1.5)
+                continue
+            raise
+        if response.status_code >= 500 and attempt + 1 < attempts:
+            last_error = RuntimeError(f"erreur serveur {response.status_code}")
+            time.sleep(1.5)
+            continue
+        return response
+    raise last_error if last_error else RuntimeError("echec de la requete")
 
 
 def _session() -> requests.Session:
@@ -92,7 +118,7 @@ def _json_string(value: str) -> str:
 
 
 def search_yandex(query: str, limit: int) -> list[Candidate]:
-    response = requests.get(
+    response = _get(
         "https://yandex.com/images/search",
         params={"text": query},
         headers={
@@ -100,7 +126,7 @@ def search_yandex(query: str, limit: int) -> list[Candidate]:
             "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         },
-        timeout=TIMEOUT,
+        timeout=(10, 45),
     )
     if response.status_code == 429:
         raise RuntimeError("Yandex limite les requetes, reessayez plus tard")
@@ -135,6 +161,115 @@ def search_yandex(query: str, limit: int) -> list[Candidate]:
             thumbnail=thumbnail,
         ))
     return results
+
+
+PIN_SIZE_RE = re.compile(r"i\.pinimg\.com/(?:originals|\d+x)/")
+
+
+def _pin_thumbnail(url: str) -> str:
+    """Variante 236px d'une image Pinterest (apercu tres leger)."""
+    if "i.pinimg.com" not in url:
+        return ""
+    return PIN_SIZE_RE.sub("i.pinimg.com/236x/", url, count=1)
+
+
+def search_pinterest(query: str, limit: int) -> list[Candidate]:
+    """Images Pinterest, obtenues via Yandex avec le filtre site:pinterest.com.
+
+    Pinterest ne propose pas d'API de recherche publique (la recherche anonyme
+    renvoie une liste vide) : on passe par l'index de Yandex restreint au domaine.
+    """
+    per_page = min(60, max(30, limit * 3))
+    try:
+        raw = search_yandex(f"{query} site:pinterest.com", per_page)
+    except Exception as exc:
+        raise RuntimeError(f"Pinterest indisponible via Yandex ({exc})") from exc
+
+    results: list[Candidate] = []
+    for candidate in raw:
+        haystack = f"{candidate.image_url} {candidate.source_page}".lower()
+        if "pinterest." not in haystack:
+            continue
+        results.append(
+            Candidate(
+                image_url=candidate.image_url,
+                title=candidate.title or "Sans titre",
+                provider="Pinterest",
+                source_page=candidate.source_page,
+                width=candidate.width,
+                height=candidate.height,
+                rank=len(results) + 1,
+                license="pinterest",
+                license_url=candidate.source_page or "https://www.pinterest.com/",
+                creator="",
+                thumbnail=_pin_thumbnail(candidate.image_url),
+            )
+        )
+        if len(results) >= limit:
+            break
+
+    if not results:
+        raise RuntimeError("Pinterest n'a renvoye aucun resultat (recherche via Yandex)")
+    return results
+
+
+def _search_site(
+    query: str, limit: int, domain: str, provider: str
+) -> list[Candidate]:
+    """Recherche restreinte a un domaine (`site:domaine`) via Yandex.
+
+    Utilise pour Pinterest, Behance, Dribbble, Flickr et 500px : ces sites n'ont
+    pas d'API de recherche d'images ouverte, mais leur contenu est indexe.
+    """
+    per_page = min(60, max(30, limit * 3))
+    try:
+        raw = search_yandex(f"{query} site:{domain}", per_page)
+    except Exception as exc:
+        raise RuntimeError(f"{provider} indisponible via Yandex ({exc})") from exc
+
+    marker = domain.split(".")[0].lower()
+    results: list[Candidate] = []
+    for candidate in raw:
+        haystack = f"{candidate.image_url} {candidate.source_page}".lower()
+        if marker not in haystack and domain.lower() not in haystack:
+            continue
+        results.append(
+            Candidate(
+                image_url=candidate.image_url,
+                title=candidate.title or "Sans titre",
+                provider=provider,
+                source_page=candidate.source_page,
+                width=candidate.width,
+                height=candidate.height,
+                rank=len(results) + 1,
+                license=provider.lower(),
+                license_url=candidate.source_page or f"https://{domain}/",
+                creator="",
+                thumbnail=candidate.thumbnail,
+            )
+        )
+        if len(results) >= limit:
+            break
+
+    if not results:
+        raise RuntimeError(f"{provider} n'a renvoye aucun resultat (recherche via Yandex)")
+    return results
+
+
+def search_behance(query: str, limit: int) -> list[Candidate]:
+    return _search_site(query, limit, "behance.net", "Behance")
+
+
+def search_dribbble(query: str, limit: int) -> list[Candidate]:
+    return _search_site(query, limit, "dribbble.com", "Dribbble")
+
+
+def search_flickr(query: str, limit: int) -> list[Candidate]:
+    return _search_site(query, limit, "flickr.com", "Flickr")
+
+
+def search_500px(query: str, limit: int) -> list[Candidate]:
+    return _search_site(query, limit, "500px.com", "500px")
 
 
 def search_duckduckgo(query: str, limit: int) -> list[Candidate]:
@@ -195,11 +330,10 @@ def search_openverse(query: str, limit: int) -> list[Candidate]:
     token = os.environ.get("OPENVERSE_ACCESS_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    response = requests.get(
+    response = _get(
         "https://api.openverse.org/v1/images/",
         params={"q": query, "page_size": min(limit, 50), "page": 1},
         headers=headers,
-        timeout=TIMEOUT,
     )
     if response.status_code == 429:
         raise RuntimeError("limite de requetes Openverse atteinte, reessayez plus tard")
@@ -246,7 +380,7 @@ def _commons_value(metadata: dict, key: str) -> str:
 
 
 def search_commons(query: str, limit: int) -> list[Candidate]:
-    response = requests.get(
+    response = _get(
         "https://commons.wikimedia.org/w/api.php",
         params={
             "action": "query",
@@ -260,7 +394,7 @@ def search_commons(query: str, limit: int) -> list[Candidate]:
             "iiurlwidth": 1600,
         },
         headers={"User-Agent": COMMONS_UA},
-        timeout=TIMEOUT,
+        timeout=(10, 45),
     )
     response.raise_for_status()
     try:
@@ -300,7 +434,16 @@ def search_commons(query: str, limit: int) -> list[Candidate]:
     return results
 
 
-def search_images(query: str, source: str | list[str], limit: int) -> list[Candidate]:
+def search_images(
+    query: str,
+    source: str | list[str],
+    limit: int,
+    weights: dict[str, float] | None = None,
+) -> tuple[list[Candidate], dict[str, str]]:
+    """Interroge les sources demandees.
+
+    Renvoie (candidats uniques tries, erreurs par source).
+    """
     if isinstance(source, str):
         source_set: set[str] = {source.strip().lower()}
     else:
@@ -314,6 +457,16 @@ def search_images(query: str, source: str | list[str], limit: int) -> list[Candi
         providers.append(("Wikimedia Commons", search_commons))
     if "all" in source_set or "unsplash" in source_set:
         providers.append(("Unsplash", search_unsplash))
+    if "pinterest" in source_set:
+        providers.append(("Pinterest", search_pinterest))
+    if "behance" in source_set:
+        providers.append(("Behance", search_behance))
+    if "dribbble" in source_set:
+        providers.append(("Dribbble", search_dribbble))
+    if "flickr" in source_set:
+        providers.append(("Flickr", search_flickr))
+    if "500px" in source_set:
+        providers.append(("500px", search_500px))
     if "ddg" in source_set:
         providers.append(("DuckDuckGo", search_duckduckgo))
     if "openverse" in source_set:
@@ -368,7 +521,7 @@ def search_images(query: str, source: str | list[str], limit: int) -> list[Candi
             continue
         seen.add(key)
         candidate.meta_score = metadata_score(
-            candidate.title, candidate.rank, candidate.provider, query
+            candidate.title, candidate.rank, candidate.provider, query, weights
         )
         unique.append(candidate)
 
@@ -574,8 +727,6 @@ def search_nasa(query: str, limit: int) -> list[Candidate]:
                 title=str(data.get("title") or "Sans titre"),
                 provider="NASA Image Library",
                 source_page=str(data.get("nasa_id") or ""),
-                width=None,
-                height=None,
                 rank=index + 1,
                 license="nasa",
                 license_url="https://www.nasa.gov/multimedia/guidelines/index.html",
@@ -594,34 +745,46 @@ def search_metmuseum(query: str, limit: int) -> list[Candidate]:
         "https://collectionapi.metmuseum.org/public/collection/v1/search",
         params=params,
         headers={"User-Agent": USER_AGENT},
-        timeout=TIMEOUT,
+        timeout=(10, 30),
     )
     response.raise_for_status()
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("reponse JSON invalide du Metropolitan Museum") from exc
     object_ids = payload.get("objectIDs") or []
-    results: list[Candidate] = []
-    for index, object_id in enumerate(object_ids[:limit]):
+    wanted = [object_id for object_id in object_ids[: max(limit * 3, limit)]][:30]
+
+    def fetch(object_id):
         try:
             detail = requests.get(
                 f"https://collectionapi.metmuseum.org/public/collection/v1/objects/{object_id}",
                 headers={"User-Agent": USER_AGENT},
-                timeout=TIMEOUT,
+                timeout=(10, 30),
             )
             detail.raise_for_status()
-            obj = detail.json()
+            return detail.json()
         except Exception:
-            continue
-        image_url = normalize_image_url(str(obj.get("primaryImage") or obj.get("primaryImageSmall") or ""))
+            return None
+
+    results: list[Candidate] = []
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        details = list(executor.map(fetch, wanted))
+
+    for index, obj in enumerate(item for item in details if item):
+        if len(results) >= limit:
+            break
+        image_url = normalize_image_url(
+            str(obj.get("primaryImage") or obj.get("primaryImageSmall") or "")
+        )
         if not image_url:
             continue
         results.append(
             Candidate(
                 image_url=image_url,
-                title=str(obj.get("title") or "Sans titre"),
+                title=strip_html(str(obj.get("title") or "")) or "Sans titre",
                 provider="Metropolitan Museum",
                 source_page=str(obj.get("objectURL") or ""),
-                width=to_int(obj.get("dimensions")),
-                height=None,
                 rank=index + 1,
                 license="metmuseum",
                 license_url="https://www.metmuseum.org/about-the-met/policies-and-documents/image-assets",
@@ -635,27 +798,48 @@ def search_metmuseum(query: str, limit: int) -> list[Candidate]:
 # ── Library of Congress (sans cle) ─────────────────────────────
 
 def search_loc(query: str, limit: int) -> list[Candidate]:
-    params = {"q": query, "fo": "json", "c": min(limit, 100), "at": "results"}
+    # www.loc.gov/search accepte fo=json et renvoie une liste `results`
+    params = {
+        "q": query,
+        "fo": "json",
+        "c": min(limit, 100),
+        "at": "results",
+        "fa": "online-format:image",
+    }
     response = requests.get(
-        "https://www.loc.gov/collections/", params=params, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT
+        "https://www.loc.gov/photos/",
+        params=params,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+        },
+        timeout=TIMEOUT,
     )
+    if response.status_code in (401, 403):
+        raise RuntimeError(
+            "acces refuse par la Library of Congress (source indisponible depuis ce reseau)"
+        )
     response.raise_for_status()
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("reponse JSON invalide de la Library of Congress") from exc
     results: list[Candidate] = []
     for index, item in enumerate(payload.get("results") or []):
         if len(results) >= limit:
             break
-        image_url = normalize_image_url(str(item.get("image") or item.get("thumbnail") or ""))
-        if not image_url:
+        image_url = normalize_image_url(
+            str(item.get("image_url") or item.get("image") or item.get("thumbnail") or "")
+        )
+        if not image_url.startswith(("http://", "https://")):
             continue
         results.append(
             Candidate(
                 image_url=image_url,
                 title=str(item.get("title") or "Sans titre"),
                 provider="Library of Congress",
-                source_page=str(item.get("url") or ""),
-                width=None,
-                height=None,
+                source_page=str(item.get("id") or item.get("url") or ""),
                 rank=index + 1,
                 license="loc",
                 license_url="https://www.loc.gov/",
@@ -674,31 +858,56 @@ def search_smithsonian(query: str, limit: int) -> list[Candidate]:
         raise RuntimeError("cle SMITHSONIAN_API_KEY manquante (definissez la variable d'environnement)")
     params = {"q": query, "rows": min(limit, 100), "api_key": key}
     response = requests.get(
-        "https://api.si.edu/metadata/api/v1/search", params=params, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT
+        "https://api.si.edu/openaccess/api/v1.0/search",
+        params=params,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        timeout=TIMEOUT,
     )
     if response.status_code in (401, 403):
         raise RuntimeError("acces refuse par Smithsonian (cle SMITHSONIAN_API_KEY invalide ou manquante)")
     response.raise_for_status()
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("reponse JSON invalide de Smithsonian") from exc
+
+    rows = ((payload.get("response") or {}).get("rows")) or []
     results: list[Candidate] = []
-    for index, item in enumerate(payload.get("response", {}).get("docs") or []):
+    for index, item in enumerate(rows):
         if len(results) >= limit:
             break
-        image_url = normalize_image_url(str(item.get("thumbnail") or item.get("url") or ""))
+        content = item.get("content") or {}
+        descriptive = content.get("descriptiveNonRepeating") or {}
+        online_media = descriptive.get("online_media") or {}
+        media = online_media.get("media") or []
+        image_url = ""
+        for entry in media:
+            if isinstance(entry, dict) and entry.get("content"):
+                image_url = normalize_image_url(str(entry["content"]))
+                break
+        if not image_url:
+            image_url = normalize_image_url(
+                str(item.get("thumbnail") or item.get("url") or "")
+            )
         if not image_url:
             continue
+        freetext = content.get("freetext") or {}
+        title = item.get("title") or "Sans titre"
+        creator = "Smithsonian"
+        for entry in freetext.get("name") or []:
+            if isinstance(entry, dict) and entry.get("content"):
+                creator = strip_html(str(entry["content"]))[:200]
+                break
         results.append(
             Candidate(
                 image_url=image_url,
-                title=str(item.get("title") or "Sans titre"),
+                title=strip_html(str(title)) or "Sans titre",
                 provider="Smithsonian Open Access",
-                source_page=str(item.get("url") or ""),
-                width=None,
-                height=None,
+                source_page=str(descriptive.get("record_link") or item.get("url") or ""),
                 rank=index + 1,
                 license="smithsonian",
                 license_url="https://www.si.edu/openaccess",
-                creator=str(item.get("name") or "Smithsonian"),
+                creator=creator,
                 thumbnail=image_url,
             )
         )
@@ -717,9 +926,9 @@ def search_freeimagedomain(query: str, limit: int) -> list[Candidate]:
             timeout=TIMEOUT,
         )
         response.raise_for_status()
-    except Exception:
-        return []
-    payload = response.json()
+        payload = response.json()
+    except Exception as exc:
+        raise RuntimeError(f"service FreeImageDomain indisponible ({exc})") from exc
     results: list[Candidate] = []
     sources = payload.get("sources") or {}
     for index, (source_name, entries) in enumerate(sources.items()):
@@ -728,6 +937,8 @@ def search_freeimagedomain(query: str, limit: int) -> list[Candidate]:
         for entry in entries:
             if len(results) >= limit:
                 break
+            if not isinstance(entry, dict):
+                continue
             image_url = normalize_image_url(str(entry.get("url") or ""))
             if not image_url:
                 continue
@@ -737,8 +948,6 @@ def search_freeimagedomain(query: str, limit: int) -> list[Candidate]:
                     title=str(entry.get("title") or source_name or "Sans titre"),
                     provider=f"FreeImageDomain ({source_name})",
                     source_page=str(entry.get("sourcePage") or ""),
-                    width=None,
-                    height=None,
                     rank=index + 1,
                     license="cc0",
                     license_url="https://creativecommons.org/publicdomain/zero/1.0/",
@@ -746,6 +955,8 @@ def search_freeimagedomain(query: str, limit: int) -> list[Candidate]:
                     thumbnail=image_url,
                 )
             )
+    if not results:
+        raise RuntimeError("FreeImageDomain n'a renvoye aucune image exploitable")
     return results
 
 
@@ -758,18 +969,33 @@ def search_brave(query: str, limit: int) -> list[Candidate]:
     params = {"q": query, "count": min(limit, 20), "search_lang": "fr", "safesearch": "moderate"}
     headers = {"Accept": "application/json", "X-Subscription-Token": key, "User-Agent": USER_AGENT}
     response = requests.get(
-        "https://api.search.brave.com/res/v1/web/search", params=params, headers=headers, timeout=TIMEOUT
+        "https://api.search.brave.com/res/v1/images/search",
+        params=params,
+        headers=headers,
+        timeout=TIMEOUT,
     )
     if response.status_code in (401, 403):
         raise RuntimeError("acces refuse par Brave Search (cle BRAVE_API_KEY invalide ou manquante)")
     response.raise_for_status()
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("reponse JSON invalide de Brave Search") from exc
     results: list[Candidate] = []
-    for index, item in enumerate((payload.get("web") or {}).get("results") or []):
+    for index, item in enumerate(payload.get("results") or []):
         if len(results) >= limit:
             break
-        image_url = normalize_image_url(str(item.get("thumbnail", {}).get("src") or item.get("page_url") or ""))
-        if not image_url:
+        properties = item.get("properties") or {}
+        thumbnail = item.get("thumbnail") or {}
+        image_url = normalize_image_url(
+            str(
+                properties.get("url")
+                or thumbnail.get("src")
+                or item.get("url")
+                or ""
+            )
+        )
+        if not image_url.startswith(("http://", "https://")):
             continue
         results.append(
             Candidate(
@@ -777,13 +1003,13 @@ def search_brave(query: str, limit: int) -> list[Candidate]:
                 title=str(item.get("title") or "Sans titre"),
                 provider="Brave Search",
                 source_page=str(item.get("url") or ""),
-                width=None,
-                height=None,
+                width=to_int(properties.get("width")),
+                height=to_int(properties.get("height")),
                 rank=index + 1,
                 license="brave",
                 license_url="https://search.brave.com/",
                 creator=str(item.get("source") or "Brave"),
-                thumbnail=image_url,
+                thumbnail=normalize_image_url(str(thumbnail.get("src") or "")),
             )
         )
     return results

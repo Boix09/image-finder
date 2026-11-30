@@ -1,0 +1,16 @@
+services:
+  image-finder:
+    build: .
+    container_name: image-finder
+    restart: unless-stopped
+    ports:
+      - "8420:8420"
+    environment:
+      # Obligatoire dès que l'interface n'écoute pas sur 127.0.0.1
+      IMAGE_FINDER_WEB_PASSWORD: "${IMAGE_FINDER_WEB_PASSWORD:-changez-moi}"
+      UNSPLASH_ACCESS_KEY: "${UNSPLASH_ACCESS_KEY:-}"
+      PEXELS_API_KEY: "${PEXELS_API_KEY:-}"
+      PIXABAY_API_KEY: "${PIXABAY_API_KEY:-}"
+      BRAVE_API_KEY: "${BRAVE_API_KEY:-}"
+    volumes:
+      - ./data:/data

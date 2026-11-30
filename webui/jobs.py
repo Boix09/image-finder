@@ -2,11 +2,13 @@ from __future__ import annotations
 
 """File d'attente des recherches et suivi de progression."""
 
+import json
 import secrets
 import threading
 import time
 import traceback
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from imagefinder.service import run_download
 
@@ -72,12 +74,105 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, max_jobs: int = 40) -> None:
+    def __init__(self, max_jobs: int = 40, journal_dir=None) -> None:
         self._lock = threading.RLock()
         self._jobs: dict[str, Job] = {}
         self._order: list[str] = []
         self._active_id: str | None = None
         self._max_jobs = max_jobs
+        self._journal_dir = Path(journal_dir) if journal_dir else None
+        if self._journal_dir is not None:
+            try:
+                self._journal_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                self._journal_dir = None
+
+    # ── journal sur disque : une recherche survit a un redemarrage ──
+    def _journal_path(self, job_id: str) -> Path | None:
+        if self._journal_dir is None:
+            return None
+        return self._journal_dir / f"{job_id}.json"
+
+    def _journal_write(self, job: "Job") -> None:
+        path = self._journal_path(job.id)
+        if path is None:
+            return
+        payload = {
+            "id": job.id,
+            "request": job.request,
+            "folder": job.folder,
+            "output_dir": job.output_dir,
+            "limit": job.limit,
+            "source": job.source,
+            "orientation": job.orientation,
+            "min_side": job.min_side,
+            "inbox_mode": job.inbox_mode,
+            "inbox_folder": job.inbox_folder,
+            "created_at": job.created_at,
+            "downloaded_urls": list(job.downloaded_urls or []),
+        }
+        try:
+            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _journal_clear(self, job_id: str) -> None:
+        path = self._journal_path(job_id)
+        if path is None:
+            return
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def load_interrupted(self) -> list[dict]:
+        """Recharge les recherches en cours lors d'un arret du serveur."""
+        if self._journal_dir is None or not self._journal_dir.is_dir():
+            return []
+        loaded: list[dict] = []
+        for path in sorted(self._journal_dir.glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict) or not data.get("id"):
+                continue
+            with self._lock:
+                if data["id"] in self._jobs:
+                    continue
+                job = Job(
+                    id=str(data["id"]),
+                    request=str(data.get("request") or ""),
+                    folder=str(data.get("folder") or ""),
+                    output_dir=str(data.get("output_dir") or ""),
+                    limit=int(data.get("limit") or 10),
+                    source=data.get("source") or "all",
+                    orientation=str(data.get("orientation") or "any"),
+                    min_side=int(data.get("min_side") or 700),
+                    inbox_mode=bool(data.get("inbox_mode")),
+                    inbox_folder=str(data.get("inbox_folder") or "inbox"),
+                    downloaded_urls=list(data.get("downloaded_urls") or []),
+                )
+                job.status = "interrupted"
+                job.stage = "interrupted"
+                job.message = "Recherche interrompue (serveur arrete) — vous pouvez la reprendre"
+                job.created_at = float(data.get("created_at") or time.time())
+                job.finished_at = time.time()
+                self._jobs[job.id] = job
+                self._order.append(job.id)
+                loaded.append(job.payload())
+        return loaded
+
+    def interrupted(self) -> list[dict]:
+        with self._lock:
+            return [
+                job.payload()
+                for job in self._jobs.values()
+                if job.status == "interrupted"
+            ]
+        # Un job annule peut continuer a ecrire sur le disque : on garde le verrou
+        # d'execution tant que le thread n'est pas reellement termine.
+        self._worker_alive = False
 
     def _active_locked(self) -> Job | None:
         if not self._active_id:
@@ -121,6 +216,10 @@ class JobManager:
                 raise JobConflict(
                     "une recherche est deja en cours, attendez la fin avant d'en lancer une autre"
                 )
+            if self._worker_alive:
+                raise JobConflict(
+                    "la recherche precedente est encore en cours d'arret, reessayez dans un instant"
+                )
 
             job = Job(
                 id=secrets.token_hex(8),
@@ -150,6 +249,8 @@ class JobManager:
                 name=f"image-finder-job-{job.id[:6]}",
                 daemon=True,
             )
+            self._worker_alive = True
+            self._journal_write(job)
             thread.start()
             return job.payload()
 
@@ -161,20 +262,20 @@ class JobManager:
                 raise KeyError(job_id)
             if old_job.status in {"queued", "running"}:
                 return old_job.payload()
-            urls = list(old_job.downloaded_urls or [])
-        return self.submit(
-            request=old_job.request,
-            folder=old_job.folder,
-            output_dir=old_job.output_dir,
-            limit=old_job.limit,
-            source=old_job.source,
-            orientation=old_job.orientation,
-            min_side=old_job.min_side,
-            inbox_mode=old_job.inbox_mode,
-            inbox_folder=old_job.inbox_folder,
-            library_ref=old_job.library_ref,
-            already_downloaded=urls,
-        )
+            params = {
+                "request": old_job.request,
+                "folder": old_job.folder,
+                "output_dir": old_job.output_dir,
+                "limit": old_job.limit,
+                "source": old_job.source,
+                "orientation": old_job.orientation,
+                "min_side": old_job.min_side,
+                "inbox_mode": old_job.inbox_mode,
+                "inbox_folder": old_job.inbox_folder,
+                "library_ref": old_job.library_ref,
+                "already_downloaded": list(old_job.downloaded_urls or []),
+            }
+        return self.submit(**params)
 
     def cancel(self, job_id: str) -> None:
         """Annule la recherche en cours (marque le job comme annule)."""
@@ -272,9 +373,10 @@ class JobManager:
                     "source_errors": result.get("source_errors") or {},
                 }
                 job.downloaded_urls = [
-                    img.get("image_url")
+                    url
                     for img in (result.get("images") or [])
-                    if img.get("image_url")
+                    for url in (img.get("original_image_url"), img.get("image_url"))
+                    if url
                 ]
                 for line in result.get("log") or []:
                     text = str(line).strip()
@@ -295,7 +397,9 @@ class JobManager:
                 job.updated_at = job.finished_at
                 job.log.append(str(exc))
         finally:
+            self._journal_clear(job_id)
             with self._lock:
+                self._worker_alive = False
                 if self._active_id == job_id:
                     self._active_id = None
 

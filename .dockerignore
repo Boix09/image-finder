@@ -1,0 +1,10 @@
+.git
+__pycache__
+*.pyc
+images
+.webcache
+.state
+.trash
+tests
+*.md
+*.lnk

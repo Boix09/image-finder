@@ -31,18 +31,25 @@
     jobAutoHide: null,
     pollTimer: null,
     pollFails: 0,
+    previewSignature: "",
+    view: "grid",
+    history: [],
+    trashIds: [],
+    duplicateGroups: [],
     filterDebounce: null,
     lightboxIndex: -1,
     lastFocused: null,
     emptyMode: "search",
     folderIntent: "navigate",
-    pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1 },
+    renamingFolder: "",
+    pagination: { page: 1, pageSize: 50, total: 0, folderTotal: 0, totalPages: 1 },
     cache: { count: 0, bytes: 0 },
     virtual: { rendered: 0, batchSize: 12, sentinelObserver: null },
     selection: { paths: new Set(), mode: "browser", folderName: "" },
     inboxMode: false,
     previewEnabled: true,
     unsplashKeyConfigured: false,
+    apiKeys: { unsplash: false, pexels: false, pixabay: false, smithsonian: false, brave: false },
     selectedSources: ["all", "yandex", "commons", "ddg", "openverse", "unsplash"],
   };
 
@@ -138,6 +145,8 @@
     els.folderName = $("#folderName");
     els.folderError = $("#folderError");
     els.folderSubmit = $("#folderSubmit");
+    els.folderDialogTitle = $("#folderDialogTitle");
+    els.folderDialogHint = $("#folderDialogHint");
     els.rootDialog = $("#rootDialog");
     els.rootForm = $("#rootForm");
     els.rootPathInput = $("#rootPathInput");
@@ -161,6 +170,34 @@
     els.lightboxPrev = $("#lightboxPrev");
     els.lightboxNext = $("#lightboxNext");
     els.toasts = $("#toasts");
+    els.historyBar = $("#historyBar");
+    els.historyItems = $("#historyItems");
+    els.historyClear = $("#historyClear");
+    els.reloadSearchBtn = $("#reloadSearchBtn");
+    els.duplicatesBtn = $("#duplicatesBtn");
+    els.viewGridBtn = $("#viewGridBtn");
+    els.viewListBtn = $("#viewListBtn");
+    els.selectionRename = $("#selectionRename");
+    els.tidyInboxBtn = $("#tidyInboxBtn");
+    els.trashBtn = $("#trashBtn");
+    els.trashBadge = $("#trashBadge");
+    els.trashDialog = $("#trashDialog");
+    els.trashList = $("#trashList");
+    els.trashHint = $("#trashHint");
+    els.trashEmpty = $("#trashEmpty");
+    els.duplicatesDialog = $("#duplicatesDialog");
+    els.duplicatesList = $("#duplicatesList");
+    els.duplicatesHint = $("#duplicatesHint");
+    els.duplicatesTrash = $("#duplicatesTrash");
+    els.renameDialog = $("#renameDialog");
+    els.renameForm = $("#renameForm");
+    els.renameBase = $("#renameBase");
+    els.renameError = $("#renameError");
+    els.renameSubmit = $("#renameSubmit");
+    els.lightboxTitleInput = $("#lightboxTitleInput");
+    els.lightboxTitleSave = $("#lightboxTitleSave");
+    els.feedbackUp = $("#feedbackUp");
+    els.feedbackDown = $("#feedbackDown");
   }
 
   /* ------------------------------------------------------------
@@ -274,7 +311,7 @@
     return data;
   }
 
-  function showToast(message, type = "success", duration = 4400) {
+  function showToast(message, type = "success", duration = 4400, action = null) {
     const icons = {
       success: "check",
       error: "alert",
@@ -286,6 +323,18 @@
     toast.innerHTML = `
       <span class="toast-icon">${icon(icons[type] || "info")}</span>
       <span class="toast-body">${escapeHtml(message)}</span>`;
+    if (action && action.label) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "toast-action";
+      button.textContent = action.label;
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        remove();
+        action.onClick?.();
+      });
+      toast.appendChild(button);
+    }
     els.toasts.appendChild(toast);
     while (els.toasts.children.length > 4) {
       els.toasts.firstElementChild?.remove();
@@ -351,14 +400,15 @@
     els.storageLabel.textContent = plural(Number(state.totals.images || 0), "image", "images");
     els.storageSize.textContent = formatBytes(state.totals.bytes);
     els.folderSummary.textContent = plural(Number(state.totals.folders || 0), "dossier", "dossiers");
-    els.cacheSummary.textContent = `Cache : ${formatBytes(state.cache.bytes)} (${state.cache.count})`;
 
+    // Le cache doit être mis à jour AVANT d'être affiché (sinon on montre l'ancienne valeur)
     if (data.cache) {
       state.cache = {
         count: Number(data.cache.count || 0),
         bytes: Number(data.cache.bytes || 0),
       };
     }
+    els.cacheSummary.textContent = `Cache : ${formatBytes(state.cache.bytes)} (${state.cache.count})`;
 
     if (data.inbox_mode !== undefined) {
       state.inboxMode = Boolean(data.inbox_mode);
@@ -370,20 +420,20 @@
       if (els.previewToggle) els.previewToggle.checked = state.previewEnabled;
     }
 
+    if (data.api_keys_configured && typeof data.api_keys_configured === "object") {
+      state.apiKeys = { ...state.apiKeys, ...data.api_keys_configured };
+    }
     if (data.unsplash_key_configured !== undefined) {
-      state.unsplashKeyConfigured = Boolean(data.unsplash_key_configured);
-      if (els.unsplashKeyStatus) {
-        els.unsplashKeyStatus.textContent = state.unsplashKeyConfigured
-          ? "Cle Unsplash configuree"
-          : "Cle Unsplash non configuree";
-      }
-      if (state.unsplashKeyConfigured && els.unsplashKeyField) {
-        els.unsplashKeyField.querySelector(".field-body").hidden = true;
-        els.unsplashKeyToggle.setAttribute("aria-expanded", "false");
-        if (els.unsplashKeyBadge) {
-          els.unsplashKeyBadge.textContent = "Configuree";
-        }
-      }
+      state.apiKeys.unsplash = Boolean(data.unsplash_key_configured);
+    }
+    state.unsplashKeyConfigured = Boolean(state.apiKeys.unsplash);
+    if (els.unsplashKeyStatus) {
+      els.unsplashKeyStatus.textContent = state.unsplashKeyConfigured
+        ? "Cle Unsplash configuree"
+        : "Cle Unsplash non configuree";
+    }
+    if (els.unsplashKeyBadge) {
+      els.unsplashKeyBadge.textContent = state.unsplashKeyConfigured ? "Configuree" : "";
     }
 
     if (data.pagination) {
@@ -399,9 +449,23 @@
       state.currentFolder = "";
     }
 
+    const trashCount = Number(data.trash_count || 0);
+    if (els.trashBadge) {
+      els.trashBadge.textContent = String(trashCount);
+      els.trashBadge.hidden = trashCount === 0;
+    }
+    if (els.tidyInboxBtn) {
+      const inboxName = library_inbox_name(data);
+      els.tidyInboxBtn.hidden = !state.folders.some((folder) => folder.name === inboxName);
+    }
+
     renderFolders();
     renderSearchFolders();
     updateActiveFolder();
+  }
+
+  function library_inbox_name(data) {
+    return (data && data.inbox_folder) || "inbox";
   }
 
   function renderFolders() {
@@ -417,6 +481,9 @@
             ${visual}
             <span class="folder-name">${escapeHtml(folder.name)}</span>
             <span class="folder-count">${Number(folder.count || 0).toLocaleString("fr-FR")}</span>
+            <button class="folder-rename" type="button" data-folder="${escapeHtml(folder.name)}" title="Renommer le dossier" aria-label="Renommer le dossier ${escapeHtml(folder.name)}">
+              ${icon("edit")}
+            </button>
             <button class="folder-delete" type="button" data-folder="${escapeHtml(folder.name)}" title="Supprimer le dossier" aria-label="Supprimer le dossier ${escapeHtml(folder.name)}">
               ${icon("trash")}
             </button>
@@ -429,7 +496,7 @@
   function renderSearchFolders() {
     if (!els.searchFolder) return;
     const previous = els.searchFolder.value;
-    const options = ['<option value="">Automatique</option>'];
+    const options = ['<option value="">Automatique (dossier = sujet recherche)</option>'];
     for (const folder of state.folders) {
       options.push(
         `<option value="${escapeHtml(folder.name)}">${escapeHtml(folder.name)} (${folder.count})</option>`
@@ -443,6 +510,28 @@
     }
   }
 
+  function currentFolderQuery() {
+    const folder = state.folders.find((item) => item.name === state.currentFolder);
+    return folder && folder.query ? String(folder.query) : "";
+  }
+
+  function updateReloadSearchButton() {
+    if (!els.reloadSearchBtn) return;
+    const query = currentFolderQuery();
+    els.reloadSearchBtn.hidden = !query;
+    els.reloadSearchBtn.title = query
+      ? `Relancer la recherche « ${query} » dans ce dossier`
+      : "Relancer la recherche de ce dossier";
+  }
+
+  function reloadFolderSearch() {
+    const query = currentFolderQuery();
+    if (!query) return;
+    els.searchInput.value = query;
+    els.searchFolder.value = state.currentFolder;
+    startSearch();
+  }
+
   function updateActiveFolder() {
     const folder = state.currentFolder;
     els.navAll.classList.toggle("active", !folder);
@@ -452,6 +541,7 @@
     els.currentFolderLabel.textContent = folder || "Toutes les images";
     els.galleryTitle.textContent = folder || "Toutes les images";
     document.title = folder ? `${folder} — Image Finder` : "Image Finder — bibliothèque visuelle";
+    updateReloadSearchButton();
   }
 
   async function selectFolder(folder, { scroll = false } = {}) {
@@ -465,7 +555,8 @@
       /* stockage indisponible */
     }
     updateActiveFolder();
-    els.searchFolder.value = state.currentFolder;
+    // La destination de recherche n'est pas synchronisee avec le dossier affiche :
+    // par defaut elle reste sur "Automatique" (dossier deduit de la recherche).
     setSidebar(false);
     if (scroll) {
       $(".gallery-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -519,15 +610,33 @@
       if (folder) params.set("folder", folder);
       params.set("page", String(state.pagination.page));
       params.set("page_size", String(state.pagination.pageSize));
+      params.set("sort", state.sort || "recent");
+      if (state.filter.trim()) params.set("q", state.filter.trim());
       const data = await api(`/api/images?${params.toString()}`);
       if (token !== state.loadToken) return;
       state.images = Array.isArray(data.images) ? data.images : [];
       state.pagination.total = Number(data.total || 0);
+      state.pagination.folderTotal = Number(data.folder_total ?? data.total ?? 0);
       state.pagination.totalPages = Number(data.total_pages || 1);
       state.pagination.page = Number(data.page || 1);
       state.pagination.pageSize = Number(data.page_size || 50);
       state.galleryBytes = Number(data.bytes || 0);
       els.galleryLoading.hidden = true;
+      // Rien trouvé avec un filtre actif : afficher l'état "aucun résultat"
+      if (!state.images.length && state.filter.trim()) {
+        showEmptyState(
+          "Aucune image ne correspond",
+          `Aucun résultat pour « ${state.filter.trim()} ». Essayez un autre mot-clé.`,
+          "Effacer le filtre",
+          "filter"
+        );
+        els.gallery.innerHTML = "";
+        els.gallery.hidden = true;
+        els.gallerySubtitle.textContent = gallerySubtitle(0, 0);
+        renderPagination();
+        setConnection(true);
+        return;
+      }
       renderGallery();
       renderPagination();
       setConnection(true);
@@ -545,17 +654,19 @@
   }
 
   function gallerySubtitle(filteredCount, filteredBytes) {
-    const total = state.images.length;
-    if (!total) {
+    const total = Number(state.pagination.folderTotal || state.images.length || 0);
+    if (!total && !filteredCount) {
       return state.currentFolder
         ? "Ce dossier ne contient encore aucune image."
         : "Votre bibliothèque, en un coup d'œil.";
     }
     const parts = [];
-    if (filteredCount !== total) {
-      parts.push(`${filteredCount.toLocaleString("fr-FR")} sur ${total.toLocaleString("fr-FR")} images`);
+    if (state.filter.trim() && filteredCount !== total) {
+      parts.push(
+        `${filteredCount.toLocaleString("fr-FR")} sur ${total.toLocaleString("fr-FR")} images`
+      );
     } else {
-      parts.push(plural(total, "image", "images"));
+      parts.push(plural(filteredCount, "image", "images"));
     }
     parts.push(formatBytes(filteredBytes));
     if (state.currentFolder) parts.push("dossier sélectionné");
@@ -565,21 +676,9 @@
   function renderGallery(errorMessage = "") {
     state.selection.paths.clear();
     updateSelectionBar();
-    let list = state.images.slice();
-    const needle = state.filter.trim().toLowerCase();
-    if (needle) {
-      list = list.filter((item) =>
-        `${item.title} ${item.name} ${item.folder}`.toLowerCase().includes(needle)
-      );
-    }
-
-    if (state.sort === "name") {
-      list.sort((a, b) => String(a.title || a.name).localeCompare(String(b.title || b.name), "fr"));
-    } else if (state.sort === "size") {
-      list.sort((a, b) => Number(b.size) - Number(a.size));
-    } else {
-      list.sort((a, b) => Number(b.mtime) - Number(a.mtime));
-    }
+    // Le filtre et le tri sont appliqués par le serveur : la liste reçue est déjà
+    // la bonne page des bonnes images.
+    const list = state.images.slice();
 
     state.rendered = list;
     const filteredBytes = list.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
@@ -792,6 +891,9 @@
         );
         state.selection.paths.clear();
         updateSelectionBar();
+        // Le nouveau dossier doit apparaître tout de suite dans la sidebar
+        await loadState();
+        await loadImages();
       } else {
         // Mode navigateur : lancer les téléchargements un par un
         data.urls.forEach((url, index) => {
@@ -889,6 +991,8 @@
           orientation: els.searchOrientation.value,
         },
       });
+      rememberSearch(query, els.searchFolder.value);
+      askNotificationPermission();
       attachJob(data.job);
     } catch (error) {
       setSearchBusy(false);
@@ -960,6 +1064,7 @@
     if (job.status === "done") title = "Recherche terminée";
     if (job.status === "error") title = "Recherche interrompue";
     if (job.status === "cancelled") title = "Recherche annulée";
+    if (job.status === "interrupted") title = "Recherche interrompue";
     els.jobTitle.textContent = title;
     els.jobMessage.textContent = job.error || job.message || "Initialisation…";
 
@@ -978,7 +1083,8 @@
 
 
     if (els.jobResume) {
-      const showResume = job.status === "cancelled" || job.status === "error";
+      const showResume =
+        job.status === "cancelled" || job.status === "error" || job.status === "interrupted";
       els.jobResume.hidden = !showResume;
       if (showResume) {
         els.jobResume.title = `Reprendre (${job.downloaded_urls?.length || 0} image(s) deja telechargee(s))`;
@@ -992,30 +1098,43 @@
   function renderPreview(previews) {
     if (!els.jobPreviewPanel) return;
     if (!state.previewEnabled) {
+      state.previewSignature = "";
       els.jobPreviewPanel.hidden = true;
       return;
     }
     if (!previews || !previews.length) {
+      state.previewSignature = "";
       els.jobPreviewPanel.hidden = true;
       return;
     }
-    els.jobPreviewPanel.hidden = false;
     const limited = previews.slice(0, 20);
+    // Le panneau est rafraichi a chaque sondage du job : ne reconstruire le DOM
+    // (et ne relancer les requetes de vignettes) que si la liste a change.
+    const signature = limited.map((item) => item.thumb_url || item.image_url).join("|");
+    if (signature === state.previewSignature) return;
+    state.previewSignature = signature;
+
+    els.jobPreviewPanel.hidden = false;
     els.jobPreviewCount.textContent = `${limited.length} image(s) trouvée(s)`;
     els.jobPreviewGrid.innerHTML = limited
       .map(
         (item, index) => {
-          const thumbSrc = item.image_url
-            ? `/api/thumb?path=${encodeURIComponent(item.image_url)}&w=240`
+          // thumb_url = miniature fournie par la source : beaucoup plus legere
+          // que l'image complete, donc l'apercu n'entre pas en concurrence avec
+          // les telechargements.
+          const source = item.thumb_url || item.image_url;
+          const thumbSrc = source
+            ? `/api/thumb?path=${encodeURIComponent(source)}&w=200`
             : "";
           return `
         <div class="preview-card" data-index="${index}">
-          <img class="preview-img" data-src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(item.title || "")}" decoding="async" onerror="this.style.display='none';">
+          <img class="preview-img" data-src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(item.title || "")}" decoding="async" loading="lazy" onerror="this.style.display='none';">
           <div class="preview-info">
             <div class="preview-title" title="${escapeHtml(item.title || "")}">${escapeHtml(item.title || "Sans titre")}</div>
-            <div class="preview-meta">${item.provider || ""} ${item.width && item.height ? "· " + item.width + "×" + item.height : ""}</div>
+            <div class="preview-meta">${escapeHtml(item.provider || "")} ${item.width && item.height ? "· " + item.width + "×" + item.height : ""}</div>
           </div>
-        </div>`
+        </div>`;
+        }
       )
       .join("");
     observePreviewImages();
@@ -1054,6 +1173,7 @@
     renderJob(job);
     setSearchBusy(false);
     if (els.jobPreviewPanel) els.jobPreviewPanel.hidden = true;
+    notifyDone(job);
 
     const target = job.result?.folder || job.folder || "";
     const count = Number(job.result?.count || 0);
@@ -1071,7 +1191,6 @@
       state.filter = "";
       if (els.imageFilter) els.imageFilter.value = "";
       applyState(data);
-      els.searchFolder.value = state.currentFolder;
       await loadImages();
       $(".gallery-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
@@ -1109,10 +1228,33 @@
 
   function openFolderDialog(intent = "navigate") {
     state.folderIntent = intent;
+    state.renamingFolder = "";
     els.folderError.hidden = true;
     els.folderName.value = "";
+    if (els.folderDialogTitle) els.folderDialogTitle.textContent = "Nouveau dossier";
+    if (els.folderDialogHint) {
+      els.folderDialogHint.textContent = "Il sera créé dans votre répertoire de bibliothèque.";
+    }
+    els.folderSubmit.textContent = "Créer le dossier";
     els.folderDialog.showModal();
     window.setTimeout(() => els.folderName.focus(), 60);
+  }
+
+  function openRenameDialog(name) {
+    state.folderIntent = "rename";
+    state.renamingFolder = name;
+    els.folderError.hidden = true;
+    els.folderName.value = name;
+    if (els.folderDialogTitle) els.folderDialogTitle.textContent = "Renommer le dossier";
+    if (els.folderDialogHint) {
+      els.folderDialogHint.textContent = `« ${name} » sera renommé dans votre bibliothèque.`;
+    }
+    els.folderSubmit.textContent = "Renommer";
+    els.folderDialog.showModal();
+    window.setTimeout(() => {
+      els.folderName.focus();
+      els.folderName.select();
+    }, 60);
   }
 
   async function submitFolder(event) {
@@ -1126,7 +1268,20 @@
     els.folderError.hidden = true;
     els.folderSubmit.disabled = true;
     els.folderSubmit.textContent = "Création…";
+    const renaming = state.renamingFolder;
     try {
+      if (renaming) {
+        const data = await api("/api/folders/rename", {
+          method: "POST",
+          body: { old_name: renaming, new_name: name },
+        });
+        els.folderDialog.close();
+        showToast(`« ${renaming} » renommé en « ${data.name} ».`);
+        if (state.currentFolder === renaming) state.currentFolder = data.name;
+        await loadState();
+        await loadImages();
+        return;
+      }
       const data = await api("/api/folders", { method: "POST", body: { name } });
       els.folderDialog.close();
       showToast(`Le dossier « ${data.folder} » est prêt.`);
@@ -1142,7 +1297,7 @@
       els.folderError.hidden = false;
     } finally {
       els.folderSubmit.disabled = false;
-      els.folderSubmit.textContent = "Créer le dossier";
+      els.folderSubmit.textContent = state.renamingFolder ? "Renommer" : "Créer le dossier";
     }
   }
 
@@ -1160,11 +1315,14 @@
     if (!confirmed) return;
 
     try {
-      await api("/api/folders", {
+      const data = await api("/api/folders", {
         method: "DELETE",
         body: { path: name, confirm: true },
       });
-      showToast(`Le dossier « ${name} » a été supprimé.`);
+      showToast(`Dossier « ${name} » mis à la corbeille.`, "success", 7000, {
+        label: "Annuler",
+        onClick: () => restoreTrashEntries([data.trash_id]),
+      });
       if (state.currentFolder === name) state.currentFolder = "";
       closeLightbox();
       await refreshData();
@@ -1197,7 +1355,11 @@
         body: { path, confirm: true },
       });
       closeLightbox();
-      showToast(`Image supprimée (${formatBytes(data.freed)} libérés).`);
+      const trashId = data.trash_id;
+      showToast(`Image mise à la corbeille (${formatBytes(data.freed)}).`, "success", 7000, {
+        label: "Annuler",
+        onClick: () => restoreTrashEntries([trashId]),
+      });
       await refreshData();
     } catch (error) {
       showToast(error.message, "error", 6000);
@@ -1254,6 +1416,10 @@
     ].filter(Boolean);
     els.lightboxMeta.textContent = meta.join(" · ");
     els.lightboxPath.textContent = item.path;
+    if (els.lightboxTitleInput) {
+      els.lightboxTitleInput.value = item.title && item.title !== "Sans titre" ? item.title : "";
+      els.lightboxTitleInput.placeholder = item.name;
+    }
     if (item.source_url) {
       els.lightboxSource.href = item.source_url;
       els.lightboxSource.hidden = false;
@@ -1293,13 +1459,26 @@
         "info",
         6000
       );
+      els.rootPathInput.focus();
       return;
     }
     try {
       const handle = await window.showDirectoryPicker();
+      // `handle.path` n'existe plus dans les navigateurs actuels : on affiche
+      // le nom du dossier et on laisse l'utilisateur compléter le chemin.
       const path = handle.path;
-      els.rootPathInput.value = path;
+      if (typeof path === "string" && path) {
+        els.rootPathInput.value = path;
+      } else {
+        showToast(
+          `Dossier « ${handle.name} » sélectionné. Le navigateur ne transmet pas le chemin complet : complétez-le (ex. D:\\images\\${handle.name}).`,
+          "info",
+          8000
+        );
+        if (!els.rootPathInput.value) els.rootPathInput.value = handle.name;
+      }
       els.rootError.hidden = true;
+      els.rootPathInput.focus();
     } catch (error) {
       if (error.name !== "AbortError") {
         showToast("Impossible d'ouvrir le sélecteur de dossier.", "error", 5000);
@@ -1356,6 +1535,387 @@
      Événements
      ------------------------------------------------------------ */
 
+  async function saveApiKey(provider, key) {
+    try {
+      const data = await api("/api/config/api-key", {
+        method: "POST",
+        body: { provider, key },
+      });
+      state.apiKeys[provider] = Boolean(data.configured);
+      if (provider === "unsplash") state.unsplashKeyConfigured = state.apiKeys.unsplash;
+      return data;
+    } catch (error) {
+      showToast(error.message, "error", 6000);
+      return null;
+    }
+  }
+
+  function updateSourceUI() {
+    if (!els.sourceCheckboxes || !els.sourceBadge) return;
+    const all = state.selectedSources.includes("all");
+    const individual = state.selectedSources.filter((source) => source !== "all");
+
+    els.sourceCheckboxes.forEach((cb) => {
+      if (cb.value === "all") cb.checked = all;
+      else cb.checked = individual.includes(cb.value);
+    });
+
+    const total = els.sourceCheckboxes.filter((cb) => cb.value !== "all").length;
+    els.sourceBadge.textContent = all ? String(total) : String(individual.length);
+    els.sourceTriggerText.textContent = all
+      ? "Toutes"
+      : individual.join(", ") || "Aucune";
+  }
+
+  /* ------------------------------------------------------------
+     Historique des recherches / notifications / vue
+     ------------------------------------------------------------ */
+
+  const HISTORY_KEY = "imagefinder-history";
+  const VIEW_KEY = "imagefinder-view";
+  const HISTORY_MAX = 12;
+
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      state.history = Array.isArray(parsed) ? parsed.slice(0, HISTORY_MAX) : [];
+    } catch {
+      state.history = [];
+    }
+  }
+
+  function rememberSearch(query, folder) {
+    const text = String(query || "").trim();
+    if (!text) return;
+    state.history = [
+      { query: text, folder: folder || "", at: Date.now() },
+      ...state.history.filter((item) => item.query !== text),
+    ].slice(0, HISTORY_MAX);
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history));
+    } catch {
+      /* stockage indisponible */
+    }
+    renderHistory();
+  }
+
+  function renderHistory() {
+    if (!els.historyItems || !els.historyBar) return;
+    if (!state.history.length) {
+      els.historyBar.hidden = true;
+      return;
+    }
+    els.historyBar.hidden = false;
+    els.historyItems.innerHTML = state.history
+      .map(
+        (item, index) =>
+          `<button class="history-chip" type="button" data-index="${index}" title="${escapeHtml(item.query)}">${escapeHtml(item.query)}</button>`
+      )
+      .join("");
+  }
+
+  function applyView(view) {
+    state.view = view === "list" ? "list" : "grid";
+    if (els.gallery) els.gallery.classList.toggle("is-list", state.view === "list");
+    if (els.galleryLoading) els.galleryLoading.classList.toggle("is-list", state.view === "list");
+    els.viewGridBtn?.classList.toggle("is-active", state.view === "grid");
+    els.viewListBtn?.classList.toggle("is-active", state.view === "list");
+    try {
+      localStorage.setItem(VIEW_KEY, state.view);
+    } catch {
+      /* stockage indisponible */
+    }
+  }
+
+  function notifyDone(job) {
+    const count = Number(job.result?.count || 0);
+    const label = count
+      ? plural(count, "image téléchargée", "images téléchargées")
+      : "Recherche terminée";
+    document.title = `✓ ${label} — Image Finder`;
+    window.setTimeout(() => {
+      document.title = state.currentFolder
+        ? `${state.currentFolder} — Image Finder`
+        : "Image Finder — bibliothèque visuelle";
+    }, 10000);
+    try {
+      if ("Notification" in window && window.Notification.permission === "granted") {
+        new window.Notification("Image Finder", { body: label, tag: "image-finder" });
+      }
+    } catch {
+      /* notifications indisponibles */
+    }
+  }
+
+  function askNotificationPermission() {
+    try {
+      if ("Notification" in window && window.Notification.permission === "default") {
+        window.Notification.requestPermission();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /* ------------------------------------------------------------
+     Corbeille
+     ------------------------------------------------------------ */
+
+  async function openTrash() {
+    els.trashList.innerHTML = '<div class="duplicates-empty">Chargement…</div>';
+    els.trashHint.textContent = "";
+    els.trashDialog.showModal();
+    try {
+      const data = await api("/api/trash");
+      state.trashIds = (data.items || []).map((item) => item.id);
+      if (!data.items || !data.items.length) {
+        els.trashList.innerHTML = '<div class="duplicates-empty">La corbeille est vide.</div>';
+      } else {
+        els.trashList.innerHTML = data.items
+          .map((item) => {
+            const when = formatDate(Math.round(Number(item.deleted_at) || 0));
+            const preview =
+              item.kind === "image"
+                ? `<img src="/api/trash/thumb?id=${encodeURIComponent(item.id)}" alt="" loading="lazy">`
+                : `<span class="folder-icon">${icon("folder")}</span>`;
+            return `<div class="trash-item" data-id="${escapeHtml(item.id)}">
+              ${preview}
+              <div class="meta">
+                <strong>${escapeHtml(item.name)}</strong>
+                ${escapeHtml(item.origin || "")} · ${formatBytes(item.size)} · ${when}
+              </div>
+              <button class="btn btn-small" type="button" data-restore="${escapeHtml(item.id)}">Restaurer</button>
+            </div>`;
+          })
+          .join("");
+      }
+      els.trashHint.textContent = data.count
+        ? `${plural(data.count, "élément", "éléments")} · ${formatBytes(data.bytes)}`
+        : "Rien à restaurer.";
+      els.trashEmpty.disabled = !data.count;
+    } catch (error) {
+      els.trashList.innerHTML = `<div class="duplicates-empty">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  async function restoreTrashEntries(ids) {
+    try {
+      const data = await api("/api/trash/restore", { method: "POST", body: { ids } });
+      const restored = (data.restored || []).length;
+      showToast(`${plural(restored, "élément restauré", "éléments restaurés")}.`);
+      await refreshData();
+      if (els.trashDialog.open) await openTrash();
+    } catch (error) {
+      showToast(error.message, "error", 6000);
+    }
+  }
+
+  async function emptyTrash() {
+    const confirmed = await confirmAction({
+      title: "Vider la corbeille ?",
+      message: "Les éléments de la corbeille seront supprimés définitivement.",
+      confirmLabel: "Vider définitivement",
+    });
+    if (!confirmed) return;
+    try {
+      const data = await api("/api/trash/empty", { method: "POST" });
+      showToast(`Corbeille vidée (${formatBytes(data.freed)} libérés).`);
+      await refreshData();
+      await openTrash();
+    } catch (error) {
+      showToast(error.message, "error", 6000);
+    }
+  }
+
+  /* ------------------------------------------------------------
+     Doublons visuels
+     ------------------------------------------------------------ */
+
+  async function openDuplicates() {
+    els.duplicatesList.innerHTML = "";
+    els.duplicatesHint.textContent = "Analyse de la bibliothèque…";
+    els.duplicatesTrash.hidden = true;
+    els.duplicatesDialog.showModal();
+    try {
+      const data = await api("/api/duplicates");
+      state.duplicateGroups = data.groups || [];
+      if (!state.duplicateGroups.length) {
+        els.duplicatesHint.textContent = "Aucun doublon détecté.";
+        els.duplicatesList.innerHTML =
+          '<div class="duplicates-empty">Toutes les images sont différentes.</div>';
+        return;
+      }
+      els.duplicatesHint.textContent = `${plural(data.groups_count, "groupe", "groupes")} · ${plural(
+        data.duplicates,
+        "doublon",
+        "doublons"
+      )} · ${formatBytes(data.wasted_bytes)} récupérables`;
+      els.duplicatesList.innerHTML = state.duplicateGroups
+        .map(
+          (group, index) => `<div class="duplicate-group" data-group="${index}">
+            <div class="thumbs">
+              ${group
+                .slice(0, 6)
+                .map(
+                  (item, position) =>
+                    `<img src="${thumbUrl(item.path, 120, item.mtime)}" alt="" loading="lazy" title="${escapeHtml(
+                      item.name
+                    )}${position === 0 ? " (gardée)" : " (doublon)"}">`
+                )
+                .join("")}
+            </div>
+            <div class="meta">
+              <strong>${escapeHtml(group[0].name)}</strong>
+              ${plural(group.length, "image identique", "images identiques")} · la plus grande est gardée
+            </div>
+          </div>`
+        )
+        .join("");
+      els.duplicatesTrash.hidden = false;
+    } catch (error) {
+      els.duplicatesHint.textContent = error.message;
+      els.duplicatesList.innerHTML = "";
+    }
+  }
+
+  async function trashDuplicates() {
+    const extra = [];
+    for (const group of state.duplicateGroups) {
+      for (const item of group.slice(1)) extra.push(item.path);
+    }
+    if (!extra.length) return;
+    const confirmed = await confirmAction({
+      title: "Mettre les doublons à la corbeille ?",
+      message: `${plural(extra.length, "doublon", "doublons")} seront déplacés vers la corbeille (récupérables).`,
+      confirmLabel: "Mettre à la corbeille",
+    });
+    if (!confirmed) return;
+    try {
+      const data = await api("/api/delete-selection", {
+        method: "POST",
+        body: { paths: extra },
+      });
+      showToast(`${plural(data.deleted, "doublon", "doublons")} à la corbeille.`);
+      els.duplicatesDialog.close();
+      await refreshData();
+    } catch (error) {
+      showToast(error.message, "error", 6000);
+    }
+  }
+
+  /* ------------------------------------------------------------
+     Renommage de la selection
+     ------------------------------------------------------------ */
+
+  function openRenameSelection() {
+    if (!state.selection.paths.size) return;
+    els.renameError.hidden = true;
+    const first = Array.from(state.selection.paths)[0] || "";
+    const folderOfSelection = first.includes("/") ? first.split("/")[0] : "";
+    els.renameBase.value = state.currentFolder || folderOfSelection || state.filter || "images";
+    els.renameDialog.showModal();
+    window.setTimeout(() => {
+      els.renameBase.focus();
+      els.renameBase.select();
+    }, 60);
+  }
+
+  async function submitRenameSelection(event) {
+    event.preventDefault();
+    const base = els.renameBase.value.trim();
+    if (!base) {
+      els.renameError.textContent = "Indiquez un nom de base.";
+      els.renameError.hidden = false;
+      return;
+    }
+    const paths = Array.from(state.selection.paths);
+    if (!paths.length) return;
+    els.renameSubmit.disabled = true;
+    try {
+      const data = await api("/api/rename-selection", {
+        method: "POST",
+        body: { paths, base },
+      });
+      els.renameDialog.close();
+      state.selection.paths.clear();
+      updateSelectionBar();
+      showToast(`${plural(data.renamed, "fichier renommé", "fichiers renommés")}.`);
+      await refreshData();
+    } catch (error) {
+      els.renameError.textContent = error.message;
+      els.renameError.hidden = false;
+    } finally {
+      els.renameSubmit.disabled = false;
+    }
+  }
+
+  /* ------------------------------------------------------------
+     Titre + avis (lightbox)
+     ------------------------------------------------------------ */
+
+  async function saveTitle() {
+    const item = state.rendered[state.lightboxIndex];
+    if (!item || !els.lightboxTitleInput) return;
+    const title = els.lightboxTitleInput.value.trim();
+    if (!title || title === item.title) return;
+    try {
+      await api("/api/images", { method: "PATCH", body: { path: item.path, title } });
+      item.title = title;
+      els.lightboxTitle.textContent = title;
+      showToast("Titre enregistré.");
+    } catch (error) {
+      showToast(error.message, "error", 6000);
+    }
+  }
+
+  async function sendFeedback(verdict) {
+    const item = state.rendered[state.lightboxIndex];
+    if (!item) return;
+    const provider = item.provider || "";
+    if (!provider) {
+      showToast("Aucune source associée à cette image.", "info", 3500);
+      return;
+    }
+    try {
+      const data = await api("/api/feedback", {
+        method: "POST",
+        body: { provider, verdict },
+      });
+      showToast(`Merci ! ${provider} : poids ${Number(data.weights[provider]).toFixed(2)}`, "success", 3200);
+    } catch (error) {
+      showToast(error.message, "error", 6000);
+    }
+  }
+
+  /* ------------------------------------------------------------
+     Rangement de l'inbox
+     ------------------------------------------------------------ */
+
+  async function tidyInbox() {
+    try {
+      const plan = await api("/api/inbox/plan");
+      if (!plan.files) {
+        showToast("Rien à ranger : aucune image posée à plat dans inbox/.", "info", 4000);
+        return;
+      }
+      const detail = Object.entries(plan.groups)
+        .map(([subject, names]) => `• ${subject} : ${names.length} image(s)`)
+        .join("\n");
+      const confirmed = await confirmAction({
+        title: "Ranger l'inbox ?",
+        message: `${plan.files} image(s) seront déplacées dans ${Object.keys(plan.groups).length} sous-dossier(s) :\n${detail}`,
+        confirmLabel: "Ranger",
+      });
+      if (!confirmed) return;
+      const result = await api("/api/inbox/tidy", { method: "POST" });
+      showToast(`${plural(result.moved, "image rangée", "images rangées")}.`);
+      await refreshData();
+    } catch (error) {
+      showToast(error.message, "error", 6000);
+    }
+  }
+
   function bindEvents() {
     els.searchForm.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -1375,9 +1935,16 @@
     els.folderForm.addEventListener("submit", submitFolder);
     els.folderDialog.addEventListener("close", () => {
       els.folderError.hidden = true;
+      state.renamingFolder = "";
     });
 
     els.folderList.addEventListener("click", (event) => {
+      const renameButton = event.target.closest(".folder-rename");
+      if (renameButton) {
+        event.stopPropagation();
+        openRenameDialog(renameButton.dataset.folder);
+        return;
+      }
       const deleteButton = event.target.closest(".folder-delete");
       if (deleteButton) {
         event.stopPropagation();
@@ -1388,10 +1955,23 @@
       if (item) selectFolder(item.dataset.folder, { scroll: true });
     });
 
-    els.folderList.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+    els.folderList.addEventListener("dblclick", (event) => {
       const item = event.target.closest(".folder-item");
-      if (!item || event.target.closest(".folder-delete")) return;
+      if (!item || event.target.closest("button")) return;
+      event.preventDefault();
+      openRenameDialog(item.dataset.folder);
+    });
+
+    els.folderList.addEventListener("keydown", (event) => {
+      const item = event.target.closest(".folder-item");
+      if (!item) return;
+      if (event.key === "F2") {
+        event.preventDefault();
+        openRenameDialog(item.dataset.folder);
+        return;
+      }
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target.closest("button")) return;
       event.preventDefault();
       selectFolder(item.dataset.folder, { scroll: true });
     });
@@ -1399,6 +1979,69 @@
     els.navAll.addEventListener("click", () =>
       selectFolder("", { scroll: true })
     );
+
+    // Historique des recherches
+    els.historyItems?.addEventListener("click", (event) => {
+      const chip = event.target.closest(".history-chip");
+      if (!chip) return;
+      const entry = state.history[Number(chip.dataset.index)];
+      if (!entry) return;
+      els.searchInput.value = entry.query;
+      if (entry.folder && state.folders.some((folder) => folder.name === entry.folder)) {
+        els.searchFolder.value = entry.folder;
+      }
+      els.searchInput.focus();
+      startSearch();
+    });
+    els.historyClear?.addEventListener("click", () => {
+      state.history = [];
+      try {
+        localStorage.removeItem(HISTORY_KEY);
+      } catch {
+        /* stockage indisponible */
+      }
+      renderHistory();
+    });
+
+    // Vue grille / liste
+    els.viewGridBtn?.addEventListener("click", () => applyView("grid"));
+    els.viewListBtn?.addEventListener("click", () => applyView("list"));
+
+    // Relancer la recherche du dossier courant
+    els.reloadSearchBtn?.addEventListener("click", reloadFolderSearch);
+
+    // Corbeille
+    els.trashBtn?.addEventListener("click", openTrash);
+    els.trashEmpty?.addEventListener("click", emptyTrash);
+    els.trashList?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-restore]");
+      if (button) restoreTrashEntries([button.dataset.restore]);
+    });
+
+    // Doublons
+    els.duplicatesBtn?.addEventListener("click", openDuplicates);
+    els.duplicatesTrash?.addEventListener("click", trashDuplicates);
+
+    // Renommage de la selection
+    els.selectionRename?.addEventListener("click", openRenameSelection);
+    els.renameForm?.addEventListener("submit", submitRenameSelection);
+    els.renameDialog?.addEventListener("close", () => {
+      els.renameError.hidden = true;
+    });
+
+    // Titre + avis dans la lightbox
+    els.lightboxTitleSave?.addEventListener("click", saveTitle);
+    els.lightboxTitleInput?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveTitle();
+      }
+    });
+    els.feedbackUp?.addEventListener("click", () => sendFeedback("up"));
+    els.feedbackDown?.addEventListener("click", () => sendFeedback("down"));
+
+    // Ranger l'inbox
+    els.tidyInboxBtn?.addEventListener("click", tidyInbox);
 
     els.themeBtn.addEventListener("click", toggleTheme);
     els.menuBtn.addEventListener("click", () => setSidebar(true));
@@ -1416,13 +2059,15 @@
       state.filter = els.imageFilter.value;
       window.clearTimeout(state.filterDebounce);
       state.filterDebounce = window.setTimeout(() => {
-        renderGallery();
-      }, 150);
+        state.pagination.page = 1;
+        loadImages();
+      }, 250);
     });
 
     els.sortSelect.addEventListener("change", () => {
       state.sort = els.sortSelect.value;
-      renderGallery();
+      state.pagination.page = 1;
+      loadImages();
     });
 
     els.refreshBtn.addEventListener("click", async () => {
@@ -1520,50 +2165,24 @@
 
     els.unsplashKeySave.addEventListener("click", async () => {
       const key = (els.unsplashKey.value || "").trim();
-      try {
-        const data = await api("/api/config/unsplash", {
-          method: "POST",
-          body: { unsplash_access_key: key },
-        });
-        state.unsplashKeyConfigured = Boolean(data.configured);
-        const body = els.unsplashKeyField.querySelector(".field-body");
-        body.hidden = true;
-        els.unsplashKeyToggle.setAttribute("aria-expanded", "false");
-        if (els.unsplashKeyBadge) {
-          els.unsplashKeyBadge.textContent = state.unsplashKeyConfigured
-            ? "Configuree"
-            : "";
-        }
-        if (els.unsplashKeyStatus) {
-          els.unsplashKeyStatus.textContent = state.unsplashKeyConfigured
-            ? "Cle Unsplash enregistree"
-            : "Cle Unsplash supprimee";
-        }
-        showToast(
-          state.unsplashKeyConfigured
-            ? "Cle Unsplash enregistree (source Unsplash disponible)"
-            : "Cle Unsplash supprimee",
-          "info",
-          4000
-        );
-      } catch (error) {
-        showToast(error.message, "error", 6000);
+      const data = await saveApiKey("unsplash", key);
+      if (!data) return;
+      const body = els.unsplashKeyField.querySelector(".field-body");
+      if (body) body.hidden = true;
+      els.unsplashKeyToggle.setAttribute("aria-expanded", "false");
+      if (els.unsplashKeyStatus) {
+        els.unsplashKeyStatus.textContent = state.apiKeys.unsplash
+          ? "Cle Unsplash enregistree"
+          : "Cle Unsplash supprimee";
       }
+      showToast(
+        data.configured
+          ? "Cle Unsplash enregistree (source Unsplash disponible)"
+          : "Cle Unsplash supprimee",
+        "info",
+        4000
+      );
     });
-
-    function updateSourceUI() {
-      const all = state.selectedSources.includes("all");
-      const individual = state.selectedSources.filter((s) => s !== "all");
-      const count = all ? 6 : individual.length;
-
-      els.sourceCheckboxes.forEach((cb) => {
-        if (cb.value === "all") cb.checked = all;
-        else cb.checked = individual.includes(cb.value);
-      });
-
-      els.sourceBadge.textContent = String(count);
-      els.sourceTriggerText.textContent = all ? "Toutes" : individual.join(", ") || "Aucune";
-    }
 
     els.searchSource.addEventListener("click", () => {
       const expanded = els.searchSource.getAttribute("aria-expanded") === "true";
@@ -1578,27 +2197,41 @@
       }
     });
 
+    const allSourceValues = els.sourceCheckboxes
+      .map((cb) => cb.value)
+      .filter((value) => value !== "all");
+    const defaultSourceValues = ["yandex", "commons", "ddg", "openverse", "unsplash"];
+
     els.sourceCheckboxes.forEach((cb) => {
       cb.addEventListener("change", () => {
         if (cb.value === "all") {
-          if (cb.checked) {
-            state.selectedSources = ["all", "yandex", "commons", "ddg", "openverse", "unsplash"];
-          } else {
-            state.selectedSources = state.selectedSources.filter((s) => s !== "all");
-          }
-        } else {
-          if (cb.checked) {
-            if (!state.selectedSources.includes(cb.value)) {
-              state.selectedSources.push(cb.value);
-            }
-            if (state.selectedSources.filter((s) => s !== "all").length === 5) {
-              state.selectedSources = ["all", "yandex", "commons", "ddg", "openverse", "unsplash"];
-            }
-          } else {
-            state.selectedSources = state.selectedSources.filter((s) => s !== cb.value);
-            state.selectedSources = state.selectedSources.filter((s) => s !== "all");
-          }
+          state.selectedSources = cb.checked
+            ? ["all", ...allSourceValues]
+            : defaultSourceValues.filter((value) => allSourceValues.includes(value));
+          updateSourceUI();
+          return;
         }
+
+        const individual = state.selectedSources.filter((source) => source !== "all");
+        if (cb.checked) {
+          if (!individual.includes(cb.value)) individual.push(cb.value);
+        } else {
+          const position = individual.indexOf(cb.value);
+          if (position >= 0) individual.splice(position, 1);
+        }
+
+        if (!individual.length) {
+          // Eviter une selection vide : on revient a "toutes les sources".
+          state.selectedSources = ["all", ...allSourceValues];
+          showToast("Au moins une source doit rester active.", "info", 3000);
+          updateSourceUI();
+          return;
+        }
+
+        const complete =
+          individual.length === allSourceValues.length &&
+          allSourceValues.every((value) => individual.includes(value));
+        state.selectedSources = complete ? ["all", ...allSourceValues] : individual;
         updateSourceUI();
       });
     });
@@ -1654,7 +2287,8 @@
       if (state.emptyMode === "filter") {
         els.imageFilter.value = "";
         state.filter = "";
-        renderGallery();
+        state.pagination.page = 1;
+        loadImages();
         els.imageFilter.focus();
       } else if (state.emptyMode === "retry") {
         loadImages();
@@ -1784,6 +2418,34 @@
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
+
+      if (!typing && !document.querySelector("dialog[open]")) {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+          if (state.rendered.length) {
+            event.preventDefault();
+            state.selection.paths = new Set(state.rendered.map((item) => item.path));
+            $$(".card-checkbox").forEach((cb) => {
+              cb.checked = true;
+            });
+            updateSelectionBar();
+          }
+          return;
+        }
+        if (event.key === "Delete" && state.selection.paths.size) {
+          event.preventDefault();
+          deleteSelection();
+          return;
+        }
+        if (event.key === " " && state.rendered.length) {
+          const focusedCard = document.activeElement?.closest?.(".card");
+          const path = focusedCard?.dataset.path || state.rendered[0].path;
+          if (path) {
+            event.preventDefault();
+            openLightbox(path);
+          }
+          return;
+        }
+      }
       if (
         !typing &&
         (event.key === "/" || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) &&
@@ -1869,6 +2531,15 @@
     bindEvents();
     initLazyLoading();
     initVirtualScroll();
+    loadHistory();
+    renderHistory();
+    let savedView = "grid";
+    try {
+      savedView = localStorage.getItem(VIEW_KEY) || "grid";
+    } catch {
+      savedView = "grid";
+    }
+    applyView(savedView);
 
     try {
       const data = await loadState();
@@ -1882,10 +2553,17 @@
       const initialFolder = data.folders.some((folder) => folder.name === saved) ? saved : "";
       state.currentFolder = initialFolder;
       updateActiveFolder();
-      els.searchFolder.value = initialFolder;
+      els.searchFolder.value = "";
 
       if (data.active_job) {
         attachJob(data.active_job);
+      } else if (Array.isArray(data.interrupted_jobs) && data.interrupted_jobs.length) {
+        attachJob(data.interrupted_jobs[0]);
+        showToast(
+          "Une recherche a été interrompue par l'arrêt du serveur : vous pouvez la reprendre.",
+          "info",
+          8000
+        );
       }
       await loadImages();
     } catch (error) {
