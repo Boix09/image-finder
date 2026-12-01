@@ -42,6 +42,7 @@ from imagefinder.textutil import clean_query, parse_query, split_folder
 
 from .config import WebConfig
 from .jobs import JobConflict, JobManager
+from .hosts import compte_pour_hote
 from .library import Library, LibraryError
 from .sessions import Sessions
 from .users import Comptes
@@ -209,6 +210,8 @@ def create_app(
             "csrf": csrf_token,
             "user": utilisateur_courant(),
             "role": role_courant(),
+            "host": request.host,
+            "expected_user": compte_impose(),
             "active_job": jobs.active(),
             "password_protected": bool(
                 app.config["IMAGE_FINDER_PASSWORD"] or comptes.a_des_comptes()
@@ -237,6 +240,35 @@ def create_app(
 
     def role_courant() -> str:
         return getattr(g, "role", "")
+
+    def hote_general() -> str:
+        domaine = config.tunnel_domain
+        return f"images.{domaine}" if domaine else ""
+
+    def compte_impose() -> str:
+        """Compte impose par l'adresse appelee (sous-domaine personnel)."""
+        return compte_pour_hote(
+            request.host,
+            [entree["name"] for entree in comptes.lister()],
+            config.tunnel_domain,
+            hote_general(),
+        )
+
+    def refus_hote(nom: str):
+        attendu = compte_impose()
+        if not attendu:
+            return None
+        if attendu.startswith("?"):
+            return Response(
+                "Adresse inconnue : aucun compte ne correspond a ce sous-domaine.",
+                status=403,
+            )
+        if (nom or "").strip().lower() != attendu:
+            return Response(
+                f"Cette adresse est reservee au compte « {attendu} ».",
+                status=403,
+            )
+        return None
 
     def exiger_proprietaire() -> None:
         """Les actions destructrices sont reservees au role proprietaire."""
@@ -270,6 +302,9 @@ def create_app(
                     g.utilisateur = session.get("user", "")
                     g.role = comptes.role(g.utilisateur) if comptes.a_des_comptes() else "owner"
                     g.session_id = identifiant
+                    refus = refus_hote(g.utilisateur)
+                    if refus is not None:
+                        return refus
                     return _csrf()
 
             # 2. identifiants Basic : on ouvre une session suivie
@@ -293,6 +328,9 @@ def create_app(
             g.role = comptes.role(nom) if comptes.a_des_comptes() else "owner"
             g.session_id = jeton
             g.session_ouverte = True
+            refus = refus_hote(g.utilisateur)
+            if refus is not None:
+                return refus
             return _csrf()
 
         return _csrf()

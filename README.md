@@ -342,6 +342,20 @@ pythonw console.py --no-autostart REM ouvrir sans rien demarrer
 Cote code : `console.py` (interface Tkinter) et `console_controller.py` (gestion
 des processus, testable sans fenetre).
 
+## Acces public et sous-domaines
+
+`CLOUDFLARE.md` detaille les trois facons d'ouvrir l'interface depuis l'exterieur
+(tunnel jetable sans compte, tunnel nomme sur ton domaine, jeton du tableau de
+bord), et la mise en place d'**un sous-domaine par compte** :
+
+```bat
+python tunnel_nomme.py --sync-comptes --domaine mondomaine.org --port 8420
+python configurer_cloudflare.py --mode nomme --hostname images.mondomaine.org
+```
+
+Chaque adresse personnelle (`marie.mondomaine.org`) n'accepte que le compte
+correspondant ; l'adresse generale accepte tous les comptes.
+
 ## Depuis un telephone
 
 Voir **`ACCES_TELEPHONE.md`** : meme Wi-Fi (`start-telephone.bat`), Tailscale

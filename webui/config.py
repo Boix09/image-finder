@@ -18,6 +18,7 @@ DEFAULT_INBOX_FOLDER = "inbox"
 DEFAULT_PREVIEW_ENABLED = True
 DEFAULT_CACHE_MAX_MB = 500
 DEFAULT_TRASH_DAYS = 7
+DEFAULT_TUNNEL_DOMAIN = ""
 
 # Sources qui requient une cle API
 API_KEY_SOURCES = ("unsplash", "pexels", "pixabay", "smithsonian", "brave")
@@ -54,6 +55,7 @@ class WebConfig:
         self._preview_enabled = DEFAULT_PREVIEW_ENABLED
         self._cache_max_mb = DEFAULT_CACHE_MAX_MB
         self._trash_days = DEFAULT_TRASH_DAYS
+        self._tunnel_domain = DEFAULT_TUNNEL_DOMAIN
         self._api_keys: dict[str, str] = {source: "" for source in API_KEY_SOURCES}
         self.load()
 
@@ -88,6 +90,14 @@ class WebConfig:
     @property
     def cache_max_mb(self) -> int:
         return self._cache_max_mb
+
+    @property
+    def tunnel_domain(self) -> str:
+        return self._tunnel_domain
+
+    @tunnel_domain.setter
+    def tunnel_domain(self, valeur: str) -> None:
+        self._tunnel_domain = (valeur or "").strip().lower()
 
     @property
     def trash_days(self) -> int:
@@ -137,6 +147,9 @@ class WebConfig:
         raw_trash = data.get("trash_days")
         if isinstance(raw_trash, int) and raw_trash >= 0:
             self._trash_days = raw_trash
+        raw_domaine = data.get("tunnel_domain")
+        if isinstance(raw_domaine, str) and raw_domaine.strip():
+            self._tunnel_domain = raw_domaine.strip().lower()
         raw_keys = data.get("api_keys")
         if isinstance(raw_keys, dict):
             for source in API_KEY_SOURCES:
@@ -191,6 +204,7 @@ class WebConfig:
             "preview_enabled": self._preview_enabled,
             "cache_max_mb": self._cache_max_mb,
             "trash_days": self._trash_days,
+            "tunnel_domain": self._tunnel_domain,
             "api_keys": dict(self._api_keys),
         }
         descriptor, temporary = tempfile.mkstemp(

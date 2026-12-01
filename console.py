@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import secrets
 import sys
+import threading
 import webbrowser
 from pathlib import Path
 
@@ -173,6 +174,11 @@ class Console(tk.Tk):
         ttk.Button(boutons, text="Tunnel jetable", command=self._tunnel_jetable).pack(
             side="left", padx=6
         )
+        ttk.Button(
+            boutons,
+            text="Sous-domaines par compte",
+            command=self._sous_domaines,
+        ).pack(side="left", padx=6)
 
         self.info_tunnel = ttk.Label(bloc, text="", style="Info.TLabel")
         self.info_tunnel.pack(fill="x", pady=(8, 0))
@@ -305,6 +311,53 @@ class Console(tk.Tk):
     def _demarrer_tout(self) -> None:
         self._agir(self.controleur.demarrer_interface)
         self.after(2500, lambda: self._agir(self.controleur.demarrer_tunnel))
+
+    def _sous_domaines(self) -> None:
+        """Un sous-domaine par compte, sur le domaine du tunnel nomme."""
+        hote = self.controleur.hostname
+        if not hote or "." not in hote:
+            messagebox.showinfo(
+                "Sous-domaines",
+                "Aucun tunnel nomme configure : lancez d'abord Cloudflare "
+                "(ou renseignez un domaine).",
+            )
+            return
+        domaine = hote.split(".", 1)[1]
+        message = (
+            f"Creer une adresse par compte sur « {domaine} » ?" + chr(10) * 2
+            + f"General : {hote}" + chr(10)
+            + f"Chaque compte recevra « nom.{domaine} »."
+        )
+        if not messagebox.askyesno("Sous-domaines par compte", message):
+            return
+        self.statut.configure(text="Configuration des sous-domaines...")
+
+        def tache() -> None:
+            try:
+                from tunnel_nomme import synchroniser_comptes
+
+                rapport = synchroniser_comptes(domaine, hote, self.controleur.port)
+            except Exception as exc:  # noqa: BLE001
+                self.after(0, lambda: self._fin_sous_domaines(None, exc))
+                return
+            self.after(0, lambda: self._fin_sous_domaines(rapport, None))
+
+        threading.Thread(target=tache, daemon=True).start()
+
+    def _fin_sous_domaines(self, rapport, erreur) -> None:
+        if erreur is not None:
+            messagebox.showerror("Sous-domaines", f"Echec : {erreur}")
+            self.statut.configure(text=f"Echec : {erreur}")
+            return
+        details = (chr(10)).join(f"{hote} -> {etat}" for hote, etat in rapport["entrees"])
+        messagebox.showinfo(
+            "Sous-domaines",
+            "Configuration ecrite et DNS mis a jour :" + chr(10) * 2 + details
+            + chr(10) * 2 + "Le tunnel redemarre pour appliquer les nouvelles adresses.",
+        )
+        self._agir(self.controleur.arreter_tunnel)
+        self.after(1500, lambda: self._agir(self.controleur.demarrer_tunnel))
+
 
     def _tunnel_jetable(self) -> None:
         self._agir(lambda: self.controleur.demarrer_tunnel(jetable=True))

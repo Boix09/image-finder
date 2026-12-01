@@ -79,6 +79,64 @@ def identifiant_tunnel(exe: str) -> str:
     return ""
 
 
+def synchroniser_comptes(
+    domaine: str, general: str, port: int, racine: Path | None = None
+) -> dict:
+    """Ecrit un sous-domaine par compte dans la configuration du tunnel."""
+    from webui.hosts import construire_ingress, ecrire_config, hote_pour_compte
+    from webui.users import Comptes
+
+    racine = racine or Path(__file__).resolve().parent
+    exe = binaire()
+    if not CERT.exists():
+        raise RuntimeError(
+            "aucune autorisation Cloudflare : lancez d'abord cloudflared tunnel login"
+        )
+
+    identifiant = identifiant_tunnel(exe)
+    if not identifiant:
+        raise RuntimeError(f"tunnel « {NOM_TUNNEL} » introuvable")
+
+    comptes = [entree["name"] for entree in Comptes(racine / "web_users.json").lister()]
+    entrees = construire_ingress(domaine, general, comptes, port)
+    chemin = ecrire_config(
+        DOSSIER / f"config-{NOM_TUNNEL}.yml",
+        identifiant,
+        DOSSIER / f"{identifiant}.json",
+        entrees,
+    )
+
+    ajoutes = []
+    for hote, _service in entrees:
+        resultat = lancer([exe, "tunnel", "route", "dns", NOM_TUNNEL, hote])
+        sortie = (resultat.stdout or resultat.stderr or "").strip()
+        ajoutes.append((hote, "deja" if "already exists" in sortie.lower() else "ok"))
+
+    validation = lancer([exe, "tunnel", "--config", str(chemin), "ingress", "validate"])
+
+    # memorise le domaine pour que l'interface applique les restrictions
+    config_web = racine / "web_config.json"
+    try:
+        import json
+
+        donnees = json.loads(config_web.read_text(encoding="utf-8")) if config_web.exists() else {}
+        donnees["tunnel_domain"] = domaine
+        config_web.write_text(
+            json.dumps(donnees, ensure_ascii=False, indent=2) + chr(10),
+            encoding="utf-8",
+        )
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    return {
+        "config": str(chemin),
+        "entrees": ajoutes,
+        "valide": validation.returncode == 0,
+        "general": general,
+        "personnels": [hote_pour_compte(c, domaine) for c in comptes],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Tunnel Cloudflare nomme")
     parser.add_argument(
@@ -87,7 +145,28 @@ def main(argv: list[str] | None = None) -> int:
         help="adresse fixe (doit appartenir a un domaine du compte Cloudflare)",
     )
     parser.add_argument("--port", type=int, default=8420)
+    parser.add_argument("--domaine", default="", help="domaine de base (ex. letserver.dpdns.org)")
+    parser.add_argument(
+        "--sync-comptes",
+        action="store_true",
+        help="ecrit un sous-domaine par compte puis met a jour le DNS",
+    )
     args = parser.parse_args(argv)
+
+    if args.sync_comptes:
+        domaine = args.domaine or "letserver.dpdns.org"
+        try:
+            rapport = synchroniser_comptes(
+                domaine, f"images.{domaine}", args.port
+            )
+        except RuntimeError as exc:
+            print(f"Erreur : {exc}")
+            return 2
+        print(f"Configuration : {rapport['config']}")
+        for hote, etat in rapport["entrees"]:
+            print(f"  {hote} -> {etat}")
+        print("Validation :", "OK" if rapport["valide"] else "ECHEC")
+        return 0 if rapport["valide"] else 1
 
     try:
         sys.stdout.reconfigure(line_buffering=True)  # type: ignore[attr-defined]
