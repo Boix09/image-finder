@@ -63,9 +63,22 @@ class Console(tk.Tk):
 
         self._construire()
         self.protocol("WM_DELETE_WINDOW", self._fermer)
+        # La fenetre doit se voir tout de suite, meme si un navigateur est
+        # au premier plan au moment du lancement.
+        self.after(120, self._premier_plan)
         if autostart:
             self._demarrer_tout()
         self.after(600, self._rafraichir)
+
+    def _premier_plan(self) -> None:
+        try:
+            self.deiconify()
+            self.lift()
+            self.attributes("-topmost", True)
+            self.focus_force()
+            self.after(900, lambda: self.attributes("-topmost", False))
+        except tk.TclError:
+            pass
 
     # ── structure ─────────────────────────────────────────────────────
     def _construire(self) -> None:
@@ -685,6 +698,34 @@ class DialogueCompte(tk.Toplevel):
         self.destroy()
 
 
+def journaliser_erreur(exc: BaseException) -> Path:
+    """Trace l'erreur sur disque et previent l'utilisateur (fenetre pythonw)."""
+    import traceback
+
+    dossier = HERE / ".state"
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = dossier / "console-erreur.log"
+    try:
+        with chemin.open("a", encoding="utf-8") as poignee:
+            poignee.write(chr(10) + "=" * 60 + chr(10))
+            poignee.write(traceback.format_exc())
+    except OSError:
+        pass
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            f"La console n'a pas pu demarrer :{chr(10)}{exc}{chr(10)}{chr(10)}"
+            f"Details : {chemin}",
+            "Image Finder",
+            0x10,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return chemin
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Console Image Finder")
     parser.add_argument("--port", type=int, default=8420)
@@ -697,7 +738,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     mot_de_passe = args.password or secrets.token_urlsafe(9)
-    console = Console(args.port, mot_de_passe, autostart=not args.no_autostart)
+    try:
+        console = Console(args.port, mot_de_passe, autostart=not args.no_autostart)
+    except Exception as exc:  # noqa: BLE001
+        journaliser_erreur(exc)
+        return 1
     console.mainloop()
     return 0
 
