@@ -276,6 +276,49 @@ python web_app.py --host 0.0.0.0 --port 8420
         "pare-feu au premier lancement : cocher « réseaux privés » uniquement."
     )
 
+    # ── sous-domaines par personne ─────────────────────────────────
+    doc.add_heading("Un sous-domaine par personne", level=1)
+    doc.add_paragraph(
+        "Chaque compte peut avoir son adresse personnelle sur le même domaine. Une "
+        "seule commande écrit la configuration du tunnel et met le DNS à jour :"
+    )
+    code(
+        doc,
+        """
+python tunnel_nomme.py --sync-comptes --domaine letserver.dpdns.org --port 8420
+""",
+    )
+    doc.add_paragraph(
+        "Résultat : images.letserver.dpdns.org (tous les comptes), puis "
+        "marie.letserver.dpdns.org, paul.letserver.dpdns.org… Une adresse "
+        "personnelle n'accepte que son compte : si un autre compte l'ouvre, "
+        "l'application répond « 403 — cette adresse est réservée au compte marie »."
+    )
+    note(
+        doc,
+        "le bouton « Sous-domaines par compte » de la console fait exactement la "
+        "même chose, sans taper de commande.",
+        "Depuis la console",
+    )
+
+    # ── comptes et connexions ──────────────────────────────────────
+    doc.add_heading("Comptes, connexions et coupure d'accès", level=1)
+    doc.add_paragraph(
+        "Onglet « Comptes et connexions » de la console : liste des comptes, ajout "
+        "d'un compte avec le mot de passe de ton choix (stocké haché, jamais en "
+        "clair), changement d'accès (propriétaire / lecteur), suppression."
+    )
+    bullets(
+        doc,
+        [
+            ("Connexions actives : ", "compte, adresse IP, navigateur, dernière activité, nombre de requêtes."),
+            ("Couper cette connexion : ", "ferme la session et bloque l'empreinte (compte + IP + navigateur) : la personne reste dehors."),
+            ("Débloquer : ", "rétablit l'accès ; elle pourra revenir avec son mot de passe."),
+            ("Changer le mot de passe : ", "ferme aussi toutes les sessions de ce compte."),
+            ("Rôle lecteur : ", "consultation, recherche et téléchargement seulement — pas de suppression, déplacement, renommage ni configuration."),
+        ],
+    )
+
     # ── securite ────────────────────────────────────────────────────
     doc.add_heading("Sécurité", level=1)
     bullets(
@@ -321,6 +364,8 @@ python web_app.py --host 0.0.0.0 --port 8420
         ("Téléphone (Tailscale / Wi-Fi)", "start-telephone.bat"),
         ("Recherche en ligne de commande", 'python image_finder.py "chat -logo" -o chats -n 8'),
         ("Export .zip d'un dossier", "bouton ⤓ sur le dossier, ou /api/folder/zip?folder=nom"),
+        ("Sous-domaines par compte", "python tunnel_nomme.py --sync-comptes --domaine …"),
+        ("Accès public (autre personne)", "python configurer_cloudflare.py --mode nomme"),
         ("Tests", "python -m pytest"),
     ]
     table = doc.add_table(rows=len(commands), cols=2)
@@ -340,7 +385,8 @@ python web_app.py --host 0.0.0.0 --port 8420
     doc.add_paragraph()
     small(
         doc,
-        "Guide complet en Markdown dans ACCES_TELEPHONE.md (versionné avec le code). "
+        "Guides complets en Markdown : ACCES_TELEPHONE.md (téléphone) et "
+        "CLOUDFLARE.md (accès public, sous-domaines, aide à un ami). "
         f"Image Finder {VERSION} — document généré automatiquement par "
         "guide/make_guide_docx.py.",
     )
