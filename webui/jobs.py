@@ -80,6 +80,9 @@ class JobManager:
         self._order: list[str] = []
         self._active_id: str | None = None
         self._max_jobs = max_jobs
+        # Un job annule peut continuer a ecrire sur le disque : le verrou
+        # d'execution reste actif jusqu'a la fin reelle du thread.
+        self._worker_alive = False
         self._journal_dir = Path(journal_dir) if journal_dir else None
         if self._journal_dir is not None:
             try:

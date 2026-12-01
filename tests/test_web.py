@@ -108,3 +108,35 @@ def test_journal_des_jobs_recharge_apres_redemarrage(tmp_path, library_dir):
     items = reloaded.load_interrupted()
     assert items and items[0]["status"] == "interrupted"
     assert reloaded.interrupted()[0]["id"] == "abc123"
+
+
+def test_soumission_d_un_job(monkeypatch, tmp_path):
+    """Un job doit pouvoir demarrer sans erreur interne (regression)."""
+    import time as _time
+
+    from webui import jobs as jobs_module
+    from webui.jobs import JobManager
+
+    monkeypatch.setattr(
+        jobs_module,
+        "run_download",
+        lambda *a, **k: {"ok": True, "count": 0, "files": [], "images": [], "log": []},
+    )
+    manager = JobManager(journal_dir=tmp_path / "jobs")
+    job = manager.submit(
+        request="chat",
+        folder="chats",
+        output_dir=str(tmp_path),
+        limit=1,
+        source="yandex",
+        orientation="any",
+        min_side=0,
+    )
+    assert job["status"] in {"queued", "running"}
+    for _ in range(40):
+        _time.sleep(0.05)
+        status = manager.get(job["id"])["status"]
+        if status in {"done", "error"}:
+            break
+    assert manager.get(job["id"])["status"] == "done"
+    assert not (tmp_path / "jobs" / f"{job['id']}.json").exists()
