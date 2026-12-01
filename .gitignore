@@ -36,3 +36,6 @@ guide/*.pdf
 # Secrets locaux du guide (mot de passe du tunnel)
 guide/tunnel-password.txt
 guide/tunnel-url.txt
+
+# Fichiers de travail temporaires (captures, scripts jetables)
+_tmp/

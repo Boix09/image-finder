@@ -114,10 +114,7 @@ def build() -> Path:
     section.left_margin = Inches(0.9)
     section.right_margin = Inches(0.9)
 
-    public_url = ""
-    url_file = HERE / "tunnel-url.txt"
-    if url_file.exists():
-        public_url = url_file.read_text(encoding="utf-8").strip()
+    public_url = "https://images.letserver.dpdns.org"
 
     # ── page de titre ─────────────────────────────────────────────────
     title = doc.add_paragraph()
@@ -138,7 +135,7 @@ def build() -> Path:
     info.alignment = WD_TABLE_ALIGNMENT.CENTER
     rows = [
         ("Version de l'application", VERSION),
-        ("Méthode choisie", "Tunnel Cloudflare"),
+        ("Méthode choisie", "Tunnel Cloudflare nommé (adresse fixe)"),
         ("Ordinateur", "xuxi — Windows"),
         ("Dernière adresse publique", public_url or "lancer demarrer-tunnel.bat"),
         ("Document généré le", date.today().strftime("%d/%m/%Y")),
@@ -195,7 +192,7 @@ def build() -> Path:
     small(doc, "L'interface sur l'ordinateur : barre de recherche, dossiers à gauche, galerie à droite.")
 
     # ── option 1 : cloudflare ───────────────────────────────────────
-    doc.add_heading("1. Tunnel Cloudflare (recommandé)", level=1)
+    doc.add_heading("1. Adresse fixe : images.letserver.dpdns.org", level=1)
     doc.add_paragraph(
         "Le tunnel rend l'interface joignable depuis Internet sans toucher à la box : "
         "aucune redirection de port, aucune adresse IP à retenir, et ça fonctionne "
@@ -319,7 +316,8 @@ python web_app.py --host 0.0.0.0 --port 8420
     doc.add_heading("Commandes du quotidien", level=1)
     commands = [
         ("Interface locale", "python web_app.py --open"),
-        ("Téléphone (tunnel)", "demarrer-tunnel.bat"),
+        ("Téléphone (adresse fixe)", "demarrer-tunnel-fixe.bat"),
+        ("Téléphone (tunnel jetable)", "demarrer-tunnel.bat"),
         ("Téléphone (Tailscale / Wi-Fi)", "start-telephone.bat"),
         ("Recherche en ligne de commande", 'python image_finder.py "chat -logo" -o chats -n 8'),
         ("Export .zip d'un dossier", "bouton ⤓ sur le dossier, ou /api/folder/zip?folder=nom"),

@@ -9,7 +9,33 @@ d'obtenir cette adresse, de la plus simple à la plus robuste.
 
 ---
 
-## 1. Tunnel Cloudflare (recommandé, marche partout)
+## 1. Adresse fixe : https://images.letserver.dpdns.org (recommandé)
+
+C'est la solution en place : un **tunnel Cloudflare nommé** (`imagefinder`) relié au
+domaine `letserver.dpdns.org` de ton compte Cloudflare. L'adresse **ne change pas**,
+même après un redémarrage du PC, et le certificat d'autorisation est enregistré sur
+le PC (`%USERPROFILE%\.cloudflared\`).
+
+```bat
+cd /d D:\easyshopeht\image_finder
+demarrer-tunnel-fixe.bat
+```
+
+Sur le téléphone : ouvrir **https://images.letserver.dpdns.org**, saisir
+`imagefinder` et le mot de passe affiché par le script.
+
+À savoir :
+
+- le tunnel nommé (id `41a4dbbd-…`) et l'enregistrement DNS sont créés une fois
+  pour toutes : rien à refaire ;
+- pour changer d'adresse (par ex. `photos.letserver.dpdns.org`) :
+  `python tunnel_nomme.py --hostname photos.letserver.dpdns.org` ;
+- pour supprimer proprement : `cloudflared tunnel delete imagefinder` puis
+  supprimer l'enregistrement CNAME dans le tableau de bord Cloudflare ;
+- démarrage automatique au boot possible : `cloudflared service install`
+  (à lancer en administrateur, une seule fois).
+
+## 1 bis. Tunnel jetable (adresse aléatoire, sans rien préparer)
 
 Un tunnel rend l'interface joignable depuis Internet sans toucher à la box : pas
 de redirection de port, pas d'adresse IP à retenir, ça fonctionne en 4G.
