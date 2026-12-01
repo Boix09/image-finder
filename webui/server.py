@@ -44,6 +44,7 @@ from .config import WebConfig
 from .jobs import JobConflict, JobManager
 from .hosts import compte_pour_hote
 from .library import Library, LibraryError
+from .security import Limiteur
 from .sessions import Sessions
 from .users import Comptes
 from .thumbs import MAX_WIDTH, MIN_WIDTH, Thumbnailer, _cache_dir, cache_report, purge_cache
@@ -134,6 +135,7 @@ def create_app(
     config_path: str | Path | None = None,
     password: str | None = None,
     sessions_path: str | Path | None = None,
+    security_path: str | Path | None = None,
 ) -> Flask:
     config = WebConfig(config_path, root=root)
     library = Library(config)
@@ -142,7 +144,11 @@ def create_app(
     jobs.load_interrupted()
     # Comptes : fichier a cote de la configuration, relu a chaud.
     comptes = Comptes(config.path.parent / "web_users.json")
-    sessions = Sessions(sessions_path or (TOOL_ROOT / ".state" / "sessions.json"))
+    # Etat runtime a cote du fichier de configuration : en production c'est
+    # TOOL_ROOT/.state, et une application de test reste isolee.
+    etat_dir = config.path.parent / ".state"
+    sessions = Sessions(sessions_path or (etat_dir / "sessions.json"))
+    limiteur = Limiteur(security_path or (etat_dir / "securite.json"))
     if password and not comptes.a_des_comptes():
         try:
             comptes.assurer("imagefinder", password, "owner")
@@ -212,6 +218,7 @@ def create_app(
             "role": role_courant(),
             "host": request.host,
             "local_password": bool(config.local_password),
+            "security": limiteur.resume(),
             "local_request": requete_locale(),
             "expected_user": compte_impose(),
             "active_job": jobs.active(),
@@ -325,14 +332,25 @@ def create_app(
                     return _csrf()
 
             # 2. identifiants Basic : on ouvre une session suivie
+            ip = client_ip()
+            libre, attente = limiteur.autorise(ip)
+            if not libre:
+                return Response(
+                    f"Trop de tentatives. Reessayez dans {attente} secondes.",
+                    status=429,
+                    headers={"Retry-After": str(attente)},
+                )
+
+            auth = request.authorization
+            nom = (auth.username if auth is not None else "") or "imagefinder"
             if not _basic_auth_ok(request, expected, comptes):
+                limiteur.echec(ip, nom)
                 return Response(
                     "Authentification requise.",
                     status=401,
                     headers={"WWW-Authenticate": 'Basic realm="Image Finder"'},
                 )
-            auth = request.authorization
-            nom = (auth.username if auth is not None else "") or "imagefinder"
+            limiteur.succes(ip, nom)
             jeton = sessions.ouvrir(nom, client_ip(), request.headers.get("User-Agent", ""))
             if jeton is None:
                 return Response(

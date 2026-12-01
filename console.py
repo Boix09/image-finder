@@ -29,12 +29,14 @@ from console_controller import (  # noqa: E402
     Controleur,
     mot_de_passe_depuis_environnement,
 )
+from webui.security import Limiteur  # noqa: E402
 from webui.sessions import Sessions  # noqa: E402
 from webui.users import ROLES, Comptes  # noqa: E402
 
 VERSION = (HERE / "VERSION").read_text(encoding="utf-8").strip()
 FICHIER_COMPTES = HERE / "web_users.json"
 FICHIER_SESSIONS = HERE / ".state" / "sessions.json"
+FICHIER_SECURITE = HERE / ".state" / "securite.json"
 
 VERT = "#1a7f37"
 ROUGE = "#b42318"
@@ -60,6 +62,7 @@ class Console(tk.Tk):
         self.controleur = Controleur(port=port, mot_de_passe=mot_de_passe)
         self.comptes = Comptes(FICHIER_COMPTES)
         self.sessions = Sessions(FICHIER_SESSIONS)
+        self.limiteur = Limiteur(FICHIER_SECURITE)
         self._derniere_action = "Prêt."
         self._file = queue.Queue()
         self._occupe = False
@@ -557,9 +560,11 @@ class Console(tk.Tk):
                     blocage.get("browser", ""),
                 ),
             )
+        securite = self.limiteur.resume()
         self.info_connexions.configure(
             text=f"{len(connexions)} connexion(s) active(s) · "
-            f"{len(blocages)} accès coupé(s)"
+            f"{len(blocages)} accès coupé(s) · "
+            f"{securite['ips_bloquees']} adresse(s) bloquée(s) pour trop d'essais"
         )
         if selection:
             for element in self.tableau_connexions.get_children():

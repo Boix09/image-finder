@@ -306,6 +306,21 @@ Au premier demarrage avec `--password` (ou `IMAGE_FINDER_WEB_PASSWORD`), le comp
 `imagefinder` est cree avec ce mot de passe hache : rien ne change pour toi, et
 l'ancien mot de passe unique n'est plus stocke nulle part.
 
+## Securite
+
+| Mesure | Detail |
+|---|---|
+| Mots de passe | `scrypt` n=65536 (67 Mo par essai, ~0,5 s), sel aleatoire par compte, rehachage automatique des anciennes empreintes a la premiere connexion |
+| Tentatives | 10 echecs en 5 min par adresse IP -> **429** pendant 15 min (`Retry-After`), journal `.state/securite.log` ; un succes remet le compteur a zero |
+| Sessions | cookie `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS ; 12 h d'inactivite ou 7 jours maximum |
+| CSRF | jeton exige sur toutes les ecritures (`POST/PUT/PATCH/DELETE`) |
+| Roles | `owner` / `lecteur` ; 17 routes destructrices ou de configuration reservees au proprietaire |
+| Fuites | aucun mot de passe en clair, aucun identifiant journalise, fichiers sensibles hors git |
+| Fichiers | `securiser-fichiers.bat` restreint la lecture de `web_users.json`, `web_config.json` et `.state/` au compte Windows courant |
+
+L'acces depuis le PC lui-meme n'est jamais limite : on ne peut pas s'enfermer
+dehors en se trompant de mot de passe.
+
 ## Mot de passe : ce PC ou Internet
 
 Par defaut, **ce PC entre sans mot de passe** (reglage « Mot de passe demande sur

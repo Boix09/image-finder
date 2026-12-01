@@ -73,3 +73,9 @@ def manifest_writer():
         )
 
     return _write
+
+
+@pytest.fixture(autouse=True)
+def _hash_rapide(monkeypatch):
+    """scrypt coute ~0,5 s par essai : on le reduit pour garder les tests vifs."""
+    monkeypatch.setattr("webui.users.PARAMS", {"n": 1024, "r": 8, "p": 1})

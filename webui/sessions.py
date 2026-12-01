@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DUREE_INACTIVITE = 12 * 3600  # une session sans activite expire au bout de 12 h
+DUREE_ABSOLUE = 7 * 24 * 3600  # et jamais plus de 7 jours, meme tres active
 MAX_SESSIONS = 200
 
 
@@ -99,6 +100,7 @@ class Sessions:
             session
             for session in donnees.get("sessions", [])
             if maintenant - float(session.get("last_seen", 0)) < DUREE_INACTIVITE
+            and maintenant - float(session.get("created", 0)) < DUREE_ABSOLUE
             and not session.get("closed")
         ][:MAX_SESSIONS]
         donnees["blocks"] = [
@@ -234,6 +236,7 @@ class Sessions:
             session
             for session in self._charger().get("sessions", [])
             if maintenant - float(session.get("last_seen", 0)) < DUREE_INACTIVITE
+            and maintenant - float(session.get("created", 0)) < DUREE_ABSOLUE
         ]
         actives.sort(key=lambda s: float(s.get("last_seen", 0)), reverse=True)
         return [

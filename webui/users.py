@@ -21,7 +21,12 @@ from pathlib import Path
 NOM_RE = re.compile(r"^[A-Za-z0-9._-]{2,32}$")
 ROLES = ("owner", "lecteur")
 LONGUEUR_MIN = 8
-PARAMS = {"n": 16384, "r": 8, "p": 1}
+# n=65536 => 67 Mo de memoire par essai (~1 s sur un PC de bureau). Couter
+# cher est le but : cela ralentit fortement une attaque hors ligne sur le fichier
+# des empreintes. Les empreintes plus anciennes (n=16384) restent valides et sont
+# rehachees automatiquement a la premiere connexion reussie.
+PARAMS = {"n": 65536, "r": 8, "p": 1}
+MAXMEM = 192 * 1024 * 1024
 TAILLE = 32
 
 
@@ -41,6 +46,7 @@ def hacher(mot_de_passe: str) -> str:
         r=PARAMS["r"],
         p=PARAMS["p"],
         dklen=TAILLE,
+        maxmem=MAXMEM,
     )
     return "scrypt${n}${r}${p}${sel}${hash}".format(
         n=PARAMS["n"],
@@ -71,10 +77,22 @@ def verifier_mot_de_passe(mot_de_passe: str, empreinte: str) -> bool:
             r=int(r),
             p=int(p),
             dklen=len(attendu),
+            maxmem=MAXMEM,
         )
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(derive, attendu)
+
+
+def a_rehacher(empreinte: str) -> bool:
+    """Vrai si l'empreinte utilise des parametres plus faibles qu'aujourd'hui."""
+    try:
+        algorithme, n, r, p, _sel, _hash = empreinte.split("$")
+    except ValueError:
+        return True
+    if algorithme != "scrypt":
+        return True
+    return (int(n), int(r), int(p)) != (PARAMS["n"], PARAMS["r"], PARAMS["p"])
 
 
 def valider_nom(nom: str) -> str:
@@ -185,7 +203,17 @@ class Comptes:
         nom = (nom or "").strip().lower()
         for entree in self._charger().get("users", []):
             if entree.get("name", "").lower() == nom:
-                return verifier_mot_de_passe(mot_de_passe, entree.get("hash", ""))
+                empreinte = entree.get("hash", "")
+                if not verifier_mot_de_passe(mot_de_passe, empreinte):
+                    return False
+                if a_rehacher(empreinte):
+                    # parametres renforces : on rehache avec le mot de passe en
+                    # clair dont on dispose ici meme
+                    try:
+                        self.definir_mot_de_passe(entree.get("name", nom), mot_de_passe)
+                    except ValueError:
+                        pass
+                return True
         # Comparaison factice : evite de reveler qu'un compte n'existe pas.
         verifier_mot_de_passe(mot_de_passe or "-", hacher("-"))
         return False
