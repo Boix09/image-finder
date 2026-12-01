@@ -361,6 +361,13 @@ pythonw console.py --no-autostart REM ouvrir sans rien demarrer
 Cote code : `console.py` (interface Tkinter) et `console_controller.py` (gestion
 des processus, testable sans fenetre).
 
+## Mise a jour
+
+Projet deja clone : `mettre-a-jour.bat` (ou `git pull --ff-only`) puis redemarrer
+l'interface. Les donnees locales (`images/`, `web_config.json`, `web_users.json`,
+`.state/`) ne sont **jamais** touchees par un pull — details et cas de conflit dans
+`MISE_A_JOUR.md`.
+
 ## Acces public et sous-domaines
 
 `CLOUDFLARE.md` detaille les trois facons d'ouvrir l'interface depuis l'exterieur
