@@ -16,7 +16,7 @@ if not defined LANCEUR (
 start "" "%LANCEUR%" "%~dp0console.py"
 
 REM Filet de securite : si la fenetre n'apparait pas, relancer en visible.
-timeout /t 6 /nobreak >nul
+ping -n 7 127.0.0.1 >nul
 powershell -NoProfile -Command "if (-not (Get-Process pythonw,pyw -ErrorAction SilentlyContinue)) { exit 1 } else { exit 0 }" >nul 2>&1
 if errorlevel 1 (
   echo La fenetre ne s'est pas ouverte : lancement en mode visible...
