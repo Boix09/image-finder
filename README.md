@@ -115,6 +115,10 @@ python image_finder.py "voiture de sport" --json -n 5
 REM Images Wikimedia Commons (licences explicites)
 python image_finder.py "paysage de montagne" --source commons -o montagnes
 
+REM Mots exclus : un tiret devant le mot
+python image_finder.py "chat -logo -dessin" -o chats -n 8
+python image_finder.py 'sac -"sac a dos"' -o sacs -n 8
+
 REM URL directe ou fichier d'URLs
 python image_finder.py https://exemple.com/photo.jpg -o images
 python image_finder.py --file urls.txt -o images
@@ -276,8 +280,19 @@ python -m pytest
 
 Les tests couvrent la fusion des manifests, la galerie, le score de pertinence
 et le choix des vignettes, la corbeille, les doublons, le renommage, le rangement
-de l'inbox, les routes de l'interface web (CSRF, filtre/tri, avis) et le journal
-des recherches (reprise apres redemarrage).
+de l'inbox, les routes de l'interface web (CSRF, filtre/tri, avis), le journal
+des recherches (reprise apres redemarrage), les mots exclus et l'export `.zip`.
+
+`tests/test_ui_contract.py` verifie le contrat entre `app.js` et le serveur :
+chaque identifiant HTML utilise existe, chaque route appelee existe, chaque source
+proposee est connue du backend, chaque bouton de dossier a un gestionnaire, et
+le javascript compile (`node --check`). C'est ce qui attrape les bugs qui ne se
+voient qu'au navigateur.
+
+## Depuis un telephone
+
+Voir **`ACCES_TELEPHONE.md`** : meme Wi-Fi (`start-telephone.bat`), Tailscale
+(deja installe sur ce PC) ou Cloudflare Tunnel. Toujours avec mot de passe.
 
 ## Docker (acces distant)
 

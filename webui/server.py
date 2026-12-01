@@ -10,16 +10,25 @@ import os
 import secrets
 import tempfile
 import threading
+import zipfile
 import time
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import requests
 
-from flask import Flask, Response, jsonify, render_template, request, send_file
+from flask import (
+    Flask,
+    Response,
+    after_this_request,
+    jsonify,
+    render_template,
+    request,
+    send_file,
+)
 
 from imagefinder import __version__
-from imagefinder.fileutil import slugify
+from imagefinder.fileutil import IMAGE_EXTENSIONS, slugify
 from imagefinder.quality import PIL_AVAILABLE, RESAMPLE
 from imagefinder.service import (
     ALLOWED_ORIENTATIONS,
@@ -28,7 +37,7 @@ from imagefinder.service import (
     MAX_LIMIT,
     TOOL_ROOT,
 )
-from imagefinder.textutil import clean_query, split_folder
+from imagefinder.textutil import clean_query, parse_query, split_folder
 
 from .config import WebConfig
 from .jobs import JobConflict, JobManager
@@ -48,6 +57,8 @@ CACHE_VERSION = 4
 # on limite les requetes distantes simultanees et la taille lue.
 REMOTE_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 REMOTE_THUMB_SLOTS = threading.BoundedSemaphore(3)
+# Garde-fou : un zip de dossier est prepare en entier sur le disque temporaire.
+ZIP_MAX_BYTES = 900 * 1024 * 1024
 
 
 class ApiError(Exception):
@@ -847,6 +858,62 @@ def create_app(
         result = library.rename_folder(old_name, new_name)
         return jsonify(ok=True, name=result)
 
+    @app.get("/api/folder/zip")
+    def api_folder_zip():
+        """Archive .zip d'un dossier (images + manifest + galerie)."""
+        name = (request.args.get("folder") or "").strip()
+        directory = library.resolve(name, must_exist=True) if name else library.root
+        if not directory.is_dir():
+            raise ApiError("dossier introuvable")
+        files = sorted(
+            path
+            for path in directory.rglob("*")
+            if path.is_file()
+            and path.suffix.lower() in IMAGE_EXTENSIONS
+            and not any(part.startswith(".") for part in path.relative_to(directory).parts)
+        )
+        if not files:
+            raise ApiError("ce dossier ne contient aucune image")
+        total = sum(path.stat().st_size for path in files)
+        if total > ZIP_MAX_BYTES:
+            raise ApiError(
+                f"dossier trop volumineux pour un zip ({total / 1e6:.0f} Mo, "
+                f"limite {ZIP_MAX_BYTES / 1e6:.0f} Mo) : telechargez les images "
+                "en plusieurs fois"
+            )
+        label = name or "bibliotheque"
+        archive = tempfile.NamedTemporaryFile(
+            delete=False, suffix=".zip", prefix="imagefinder-"
+        )
+        archive.close()
+        try:
+            with zipfile.ZipFile(archive.name, "w", zipfile.ZIP_STORED) as bundle:
+                for path in files:
+                    bundle.write(path, arcname=path.relative_to(directory).as_posix())
+                for extra in ("manifest.json", "index.html"):
+                    candidate = directory / extra
+                    if candidate.is_file():
+                        bundle.write(candidate, arcname=extra)
+        except OSError as exc:
+            Path(archive.name).unlink(missing_ok=True)
+            raise ApiError(f"archive impossible : {exc}") from exc
+
+        @after_this_request
+        def _cleanup(response):
+            try:
+                Path(archive.name).unlink(missing_ok=True)
+            except OSError:
+                pass
+            return response
+
+        return send_file(
+            archive.name,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=f"{slugify(label) or 'images'}.zip",
+            max_age=0,
+        )
+
     @app.delete("/api/images")
     def api_delete_image():
         payload = json_payload()
@@ -887,6 +954,16 @@ def create_app(
         limit = max(1, min(MAX_LIMIT, _as_int(payload.get("limit"), DEFAULT_LIMIT)))
         min_side = max(0, min(10_000, _as_int(payload.get("min_side"), 700)))
 
+        # Les mots exclus ("-logo") doivent survivre au nettoyage du nom de
+        # dossier : on garde la demande brute pour le moteur de recherche, qui
+        # filtre elle-meme les resultats.
+        raw_query = query
+        query, excluded_terms = parse_query(query)
+        if not query.strip():
+            raise ApiError(
+                "il ne reste que des exclusions : precisez un sujet "
+                "(ex. : chat -logo)"
+            )
         text, detected = split_folder(query)
         try:
             cleaned = clean_query(text)
@@ -910,7 +987,7 @@ def create_app(
             output_dir = str(library.root / folder)
 
         job = jobs.submit(
-            request=query,
+            request=raw_query,
             folder=target_folder,
             output_dir=output_dir,
             limit=limit,

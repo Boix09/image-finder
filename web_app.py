@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import sys
 import threading
 import webbrowser
@@ -29,6 +30,42 @@ def _configure_console() -> None:
             stream.reconfigure(errors="replace")
         except (AttributeError, ValueError):
             pass
+
+
+def local_ip_addresses() -> list[str]:
+    """Adresses IP locales, pour ouvrir l'interface depuis un telephone."""
+    addresses: list[str] = []
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("8.8.8.8", 80))
+            addresses.append(probe.getsockname()[0])
+        finally:
+            probe.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            address = info[4][0]
+            if address not in addresses and not address.startswith("127."):
+                addresses.append(address)
+    except OSError:
+        pass
+
+    def is_virtual(ip: str) -> bool:
+        # Adaptateurs Docker / VirtualBox / WSL : inutiles depuis un telephone.
+        if ip.startswith(("169.254.", "192.168.56.", "192.168.65.", "192.168.184.")):
+            return True
+        return ip.startswith("172.17.") or ip.startswith("172.18.")
+
+    def is_tailscale(ip: str) -> bool:
+        first, second = (int(part) for part in ip.split(".")[:2])
+        return first == 100 and 64 <= second <= 127
+
+    usable = [ip for ip in addresses if not is_virtual(ip)]
+    lan = [ip for ip in usable if not is_tailscale(ip)][:2]
+    tailnet = [ip for ip in usable if is_tailscale(ip)][:1]
+    return lan + tailnet
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -57,6 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:  # affichage immediat des adresses, meme si la sortie est redirigee
+        sys.stdout.reconfigure(line_buffering=True)  # type: ignore[attr-defined]
+    except (AttributeError, ValueError):
+        pass
     _configure_console()
     args = build_parser().parse_args(argv)
 
@@ -101,7 +142,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Bibliotheque : {root}")
     print(f"  Mot de passe : {'oui' if password else 'non (local)'}")
     if args.host in {"0.0.0.0", "::"}:
-        print(f"  Depuis l'exterieur : http://<ip-du-serveur>:{args.port}/")
+        addresses = local_ip_addresses()
+        if addresses:
+            print("  Depuis un telephone :")
+            for address in addresses:
+                network = "Tailscale, partout" if address.startswith("100.") else "meme Wi-Fi"
+                print(f"    http://{address}:{args.port}/   ({network})")
+        else:
+            print(f"  Depuis un autre appareil : http://<ip-du-serveur>:{args.port}/")
+        print("  Conseils : ACCES_TELEPHONE.md (Wi-Fi, Cloudflare Tunnel, Tailscale)")
     print("  Arret : Ctrl+C")
     print()
 

@@ -481,6 +481,9 @@
             ${visual}
             <span class="folder-name">${escapeHtml(folder.name)}</span>
             <span class="folder-count">${Number(folder.count || 0).toLocaleString("fr-FR")}</span>
+            <button class="folder-zip" type="button" data-folder="${escapeHtml(folder.name)}" title="Telecharger le dossier en .zip" aria-label="Telecharger ${escapeHtml(folder.name)} en zip">
+              ${icon("download")}
+            </button>
             <button class="folder-rename" type="button" data-folder="${escapeHtml(folder.name)}" title="Renommer le dossier" aria-label="Renommer le dossier ${escapeHtml(folder.name)}">
               ${icon("edit")}
             </button>
@@ -1939,6 +1942,20 @@
     });
 
     els.folderList.addEventListener("click", (event) => {
+      const zipButton = event.target.closest(".folder-zip");
+      if (zipButton) {
+        event.stopPropagation();
+        const folder = zipButton.dataset.folder || "";
+        if (state.job && state.job.status === "running") {
+          showToast(
+            "Attendez la fin de la recherche avant de telecharger le dossier.",
+            "info"
+          );
+          return;
+        }
+        window.location.href = `/api/folder/zip?folder=${encodeURIComponent(folder)}`;
+        return;
+      }
       const renameButton = event.target.closest(".folder-rename");
       if (renameButton) {
         event.stopPropagation();

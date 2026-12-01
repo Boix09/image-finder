@@ -232,6 +232,49 @@ def metadata_score(
     return round(score, 6)
 
 
+def parse_query(query: str) -> tuple[str, list[str]]:
+    """Separe une demande en sujet positif et mots exclus.
+
+    "chat -logo" -> ("chat", ["logo"])
+    'sac -"sac a dos"' -> ("sac", ["sac a dos"])
+    """
+    import shlex
+
+    try:
+        words = shlex.split(query or "")
+    except ValueError:
+        words = (query or "").split()
+    positive: list[str] = []
+    negative: list[str] = []
+    for word in words:
+        if len(word) > 1 and word.startswith("-"):
+            term = word[1:].strip(".,;:!?").strip()
+            if len(term) < 2:
+                continue
+            term = fold(term)
+            negative.append(term if " " in term else _stem(term))
+            continue
+        positive.append(word)
+    return " ".join(positive).strip(), negative
+
+
+def is_excluded(text: str, negative: list[str]) -> bool:
+    """Vrai si le texte contient un des mots exclus (mots entiers)."""
+    if not negative:
+        return False
+    folded = fold(text or "")
+    words = set(_stem(word) for word in WORD_RE.findall(folded))
+    if words & set(negative):
+        return True
+    # expressions de plusieurs mots : "sac a main"
+    for term in negative:
+        if " " in term:
+            pattern = r"(?<![\w])" + re.escape(term) + r"(?![\w])"
+            if re.search(pattern, folded):
+                return True
+    return False
+
+
 def matches_orientation(width: int, height: int, orientation: str) -> bool:
     if orientation == "any" or not width or not height:
         return True

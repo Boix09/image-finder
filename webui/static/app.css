@@ -603,6 +603,7 @@ img {
 }
 
 .folder-rename,
+.folder-zip,
 .folder-delete {
   width: 24px;
   height: 24px;
@@ -619,19 +620,23 @@ img {
 }
 
 .folder-rename .icon,
+.folder-zip .icon,
 .folder-delete .icon {
   width: 14px;
   height: 14px;
 }
 
-.folder-rename:hover {
+.folder-rename:hover,
+.folder-zip:hover {
   background: var(--surface-3);
   color: var(--text);
 }
 
 .folder-item:hover .folder-rename,
+.folder-item:hover .folder-zip,
 .folder-item:hover .folder-delete,
 .folder-item:focus-within .folder-rename,
+.folder-item:focus-within .folder-zip,
 .folder-item:focus-within .folder-delete {
   opacity: 1;
   transform: scale(1);
@@ -1076,6 +1081,24 @@ img {
   font-family: var(--font);
   font-size: 0.64rem;
   font-weight: 600;
+}
+
+.search-hint {
+  margin: 2px 12px 0;
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.35;
+}
+
+.search-hint code {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2, rgba(255, 255, 255, 0.05));
+  font-family: var(--mono, monospace);
+  font-size: 0.62rem;
+  color: var(--text);
+  white-space: nowrap;
 }
 
 .search-options {
