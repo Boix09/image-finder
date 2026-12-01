@@ -289,6 +289,23 @@ proposee est connue du backend, chaque bouton de dossier a un gestionnaire, et
 le javascript compile (`node --check`). C'est ce qui attrape les bugs qui ne se
 voient qu'au navigateur.
 
+## Comptes et mots de passe
+
+Les acces a l'interface se gerent depuis la console (section **Comptes**) :
+ajouter un compte, changer son mot de passe, le supprimer. Les mots de passe sont
+**haches** (scrypt, sel aleatoire par compte) dans `web_users.json` — jamais en
+clair. Ajouter ou supprimer un compte prend effet **immediatement**, sans
+redemarrer le serveur.
+
+- nom de compte : 2 a 32 caracteres (lettres, chiffres, `.`, `-`, `_`) ;
+- mot de passe : 8 caracteres minimum ;
+- roles : `owner` (tout) et `lecteur` (lecture) — stockes des maintenant,
+  appliques avec la gestion des sessions.
+
+Au premier demarrage avec `--password` (ou `IMAGE_FINDER_WEB_PASSWORD`), le compte
+`imagefinder` est cree avec ce mot de passe hache : rien ne change pour toi, et
+l'ancien mot de passe unique n'est plus stocke nulle part.
+
 ## Console (petite fenetre de controle)
 
 `demarrer-console.bat` ouvre une fenetre Windows qui pilote tout : demarrage et

@@ -114,6 +114,12 @@ au premier lancement (réseaux privés uniquement).
 
 ---
 
+## Comptes
+
+Chaque personne a son **propre compte et son propre mot de passe**, créés depuis
+la console (section « Comptes »). Ils sont stockés hachés dans `web_users.json` :
+un ajout ou une suppression prend effet tout de suite, sans redémarrer.
+
 ## Sécurité
 
 - Le tunnel expose l'interface à Internet : **mot de passe obligatoire**, long et

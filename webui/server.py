@@ -42,6 +42,7 @@ from imagefinder.textutil import clean_query, parse_query, split_folder
 from .config import WebConfig
 from .jobs import JobConflict, JobManager
 from .library import Library, LibraryError
+from .users import Comptes
 from .thumbs import MAX_WIDTH, MIN_WIDTH, Thumbnailer, _cache_dir, cache_report, purge_cache
 
 VERSION = __version__
@@ -61,8 +62,19 @@ REMOTE_THUMB_SLOTS = threading.BoundedSemaphore(3)
 ZIP_MAX_BYTES = 900 * 1024 * 1024
 
 
-def _basic_auth_ok(incoming, expected: str) -> bool:
-    """Verifie l'authentification HTTP Basic (utilisateur : imagefinder)."""
+def _basic_auth_ok(incoming, expected: str, comptes: "Comptes | None" = None) -> bool:
+    """Verifie l'authentification HTTP Basic.
+
+    Deux modes :
+    - des comptes existent (web_users.json) : nom + mot de passe haches ;
+    - sinon, ancien comportement : utilisateur unique "imagefinder" + mot de passe
+      fourni au demarrage (--password ou IMAGE_FINDER_WEB_PASSWORD).
+    """
+    if comptes is not None and comptes.a_des_comptes():
+        auth = incoming.authorization
+        if auth is None or auth.type != "basic":
+            return False
+        return comptes.verifier(auth.username or "", auth.password or "")
     if not expected:
         return True
     auth = incoming.authorization
@@ -123,6 +135,13 @@ def create_app(
     thumbnails = Thumbnailer(library)
     jobs = JobManager(journal_dir=TOOL_ROOT / ".state" / "jobs")
     jobs.load_interrupted()
+    # Comptes : fichier a cote de la configuration, relu a chaud.
+    comptes = Comptes(config.path.parent / "web_users.json")
+    if password and not comptes.a_des_comptes():
+        try:
+            comptes.assurer("imagefinder", password, "owner")
+        except ValueError:
+            pass
     csrf_token = secrets.token_urlsafe(28)
 
     app = Flask(__name__)
@@ -184,7 +203,9 @@ def create_app(
             "cache": cache,
             "csrf": csrf_token,
             "active_job": jobs.active(),
-            "password_protected": bool(app.config["IMAGE_FINDER_PASSWORD"]),
+            "password_protected": bool(
+                app.config["IMAGE_FINDER_PASSWORD"] or comptes.a_des_comptes()
+            ),
             "inbox_mode": library.config.inbox_mode,
             "inbox_folder": library.config.inbox_folder,
             "preview_enabled": library.config.preview_enabled,
@@ -208,7 +229,8 @@ def create_app(
             return None
 
         expected = app.config["IMAGE_FINDER_PASSWORD"]
-        if expected and not _basic_auth_ok(request, expected):
+        protege = comptes.a_des_comptes() or bool(expected)
+        if protege and not _basic_auth_ok(request, expected, comptes):
             return Response(
                 "Authentification requise.",
                 status=401,
@@ -321,7 +343,9 @@ def create_app(
         # supervision), mais sans divulguer la version a un inconnu quand
         # l'interface est exposee (tunnel, reverse proxy).
         password = app.config["IMAGE_FINDER_PASSWORD"]
-        if password and not _basic_auth_ok(request, password):
+        if (password or comptes.a_des_comptes()) and not _basic_auth_ok(
+            request, password, comptes
+        ):
             return jsonify(ok=True)
         return jsonify(ok=True, app="image-finder", version=VERSION)
 

@@ -39,3 +39,6 @@ guide/tunnel-url.txt
 
 # Fichiers de travail temporaires (captures, scripts jetables)
 _tmp/
+
+# Comptes de l'interface (empreintes de mots de passe)
+web_users.json
