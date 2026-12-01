@@ -600,12 +600,58 @@ class Console(tk.Tk):
 
     # ── fermeture ─────────────────────────────────────────────────────
     def _fermer(self) -> None:
+        """Trois choix : tout arreter, fermer en laissant tourner, annuler."""
         actif = self.controleur.interface.vivant or self.controleur.tunnel.vivant
-        if actif and not messagebox.askokcancel(
-            "Image Finder", "Arrêter l'interface et le tunnel avant de fermer ?"
-        ):
+        if not actif:
+            self.destroy()
             return
-        self.controleur.tout_arreter()
+        choix = DialogueFermeture(self).resultat
+        if choix == "arreter":
+            self.controleur.tout_arreter()
+            self.destroy()
+        elif choix == "laisser":
+            # les processus enfants survivent a la fermeture de la console
+            self.destroy()
+
+
+class DialogueFermeture(tk.Toplevel):
+    """Demande quoi faire des processus avant de fermer la console."""
+
+    def __init__(self, parent: "Console") -> None:
+        super().__init__(parent)
+        self.resultat = ""
+        self.title("Fermer la console")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        cadre = ttk.Frame(self, padding=16)
+        cadre.pack(fill="both", expand=True)
+        ttk.Label(
+            cadre,
+            text="L'interface et/ou le tunnel sont en marche." + chr(10)
+            + "Que faire en fermant cette fenetre ?",
+            justify="left",
+        ).pack(anchor="w")
+
+        boutons = ttk.Frame(cadre)
+        boutons.pack(fill="x", pady=(14, 0))
+        ttk.Button(
+            boutons, text="Tout arreter et fermer", command=lambda: self._choisir("arreter")
+        ).pack(side="left")
+        ttk.Button(
+            boutons,
+            text="Fermer en laissant tourner",
+            command=lambda: self._choisir("laisser"),
+        ).pack(side="left", padx=8)
+        ttk.Button(boutons, text="Annuler", command=self.destroy).pack(side="right")
+
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.wait_window(self)
+
+    def _choisir(self, choix: str) -> None:
+        self.resultat = choix
         self.destroy()
 
 
