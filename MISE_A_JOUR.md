@@ -6,17 +6,22 @@ Deux cas : tu as déjà cloné le dépôt (mise à jour), ou tu arrives (premiè
 
 ## 1. Tu as déjà le projet — `git pull`
 
+> ⚠️ Une **ancienne copie ne contient pas** `mettre-a-jour.bat` (il date de la
+> v3.14.5). La première mise à jour se fait donc obligatoirement avec `git pull`.
+
 ```bat
 cd /d C:\chemin\vers\image-finder
+git pull --ff-only
+```
+
+Ensuite, ferme et relance l'application. À partir de cette version, le raccourci
+est disponible pour les fois suivantes :
+
+```bat
 mettre-a-jour.bat
 ```
 
-ou à la main :
-
-```bat
-git pull --ff-only
-python -m pytest          (optionnel : vérifie que tout passe)
-```
+(optionnel : `python -m pytest` vérifie que tout passe)
 
 **Ce qui change** : le code (`webui/`, `imagefinder/`, `console.py`, `*.bat`,
 les guides, `VERSION`).
