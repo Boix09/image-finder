@@ -212,7 +212,7 @@ class Controleur:
             return self._sonde_ok
         self._sonde_url = url
         self._sonde_quand = maintenant
-        self._sonde_ok = url_joignable(url.rstrip("/") + "/healthz", timeout=6)
+        self._sonde_ok = url_joignable(url.rstrip("/") + "/healthz", timeout=3)
         return self._sonde_ok
 
     def demarrer_tunnel(self, jetable: bool = False) -> str:
@@ -278,12 +278,20 @@ class Controleur:
         }
 
     def mot_de_passe_affiche(self) -> str:
-        """Le mot de passe reellement utilise par l'instance qui tourne."""
+        """Le mot de passe reellement utilise par l'instance qui tourne.
+
+        La recherche (PowerShell) est couteuse : on ne la refait pas plus d'une
+        fois par minute tant qu'elle ne donne rien.
+        """
         if self.interface.vivant:
             return self.mot_de_passe
         if self.interface.externe:
             if not getattr(self, "_mdp_externe", ""):
-                self._mdp_externe = mot_de_passe_instance_locale()
+                maintenant = time.time()
+                dernier = getattr(self, "_mdp_essai", 0.0)
+                if maintenant - dernier > 60:
+                    self._mdp_essai = maintenant
+                    self._mdp_externe = mot_de_passe_instance_locale()
             return getattr(self, "_mdp_externe", "")
         return self.mot_de_passe
 

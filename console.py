@@ -15,6 +15,7 @@ import argparse
 import secrets
 import sys
 import threading
+import queue
 import webbrowser
 from pathlib import Path
 
@@ -60,6 +61,9 @@ class Console(tk.Tk):
         self.comptes = Comptes(FICHIER_COMPTES)
         self.sessions = Sessions(FICHIER_SESSIONS)
         self._derniere_action = "Prêt."
+        self._file = queue.Queue()
+        self._occupe = False
+        self._derniere_erreur = ""
 
         self._construire()
         self.protocol("WM_DELETE_WINDOW", self._fermer)
@@ -313,13 +317,17 @@ class Console(tk.Tk):
 
     # ── actions ───────────────────────────────────────────────────────
     def _agir(self, action) -> None:
-        try:
-            message = action()
-        except Exception as exc:  # noqa: BLE001
-            message = f"erreur : {exc}"
-        self._derniere_action = message
-        self.statut.configure(text=message)
-        self._rafraichir()
+        """Lance une action (demarrage, arret) hors du fil d'affichage."""
+        self.statut.configure(text="En cours...")
+
+        def tache() -> None:
+            try:
+                message = action()
+            except Exception as exc:  # noqa: BLE001
+                message = f"erreur : {exc}"
+            self._file.put(("message", message))
+
+        threading.Thread(target=tache, daemon=True).start()
 
     def _demarrer_tout(self) -> None:
         self._agir(self.controleur.demarrer_interface)
@@ -513,9 +521,18 @@ class Console(tk.Tk):
         self._rafraichir_connexions()
 
     def _rafraichir_connexions(self) -> None:
-        selection = self.tableau_connexions.selection()
+        """Redessine immediatement (apres une action de l'utilisateur)."""
+        self._dessiner_connexions(self.sessions.lister(), self.sessions.lister_blocages())
+
+    def _dessiner_connexions(self, connexions, blocages) -> None:
+        selection = ""
+        choisies = self.tableau_connexions.selection()
+        if choisies:
+            tags = self.tableau_connexions.item(choisies[0], "tags")
+            selection = tags[0] if tags else ""
+
         self.tableau_connexions.delete(*self.tableau_connexions.get_children())
-        for session in self.sessions.lister():
+        for session in connexions:
             self.tableau_connexions.insert(
                 "",
                 "end",
@@ -529,7 +546,7 @@ class Console(tk.Tk):
                 tags=(session["id"],),
             )
         self.liste_blocages.delete(*self.liste_blocages.get_children())
-        for blocage in self.sessions.lister_blocages():
+        for blocage in blocages:
             self.liste_blocages.insert(
                 "",
                 "end",
@@ -540,35 +557,66 @@ class Console(tk.Tk):
                     blocage.get("browser", ""),
                 ),
             )
-        actives = len(self.sessions.lister())
-        coupes = len(self.sessions.lister_blocages())
         self.info_connexions.configure(
-            text=f"{actives} connexion(s) active(s) · {coupes} accès coupé(s)"
+            text=f"{len(connexions)} connexion(s) active(s) · "
+            f"{len(blocages)} accès coupé(s)"
         )
         if selection:
             for element in self.tableau_connexions.get_children():
-                if self.tableau_connexions.item(element, "tags") == (
-                    self.tableau_connexions.item(selection[0], "tags")[0],
-                ):
+                tags = self.tableau_connexions.item(element, "tags")
+                if tags and tags[0] == selection:
                     self.tableau_connexions.selection_set(element)
                     break
 
     # ── rafraichissement ──────────────────────────────────────────────
     def _rafraichir(self) -> None:
-        etat = self.controleur.etat()
+        """Recolte l'etat dans un fil separe : l'affichage ne se fige jamais."""
+        if not self._occupe:
+            self._occupe = True
 
+            def recolter() -> None:
+                try:
+                    etat = self.controleur.etat()
+                    mot_de_passe = self.controleur.mot_de_passe_affiche()
+                    connexions = self.sessions.lister()
+                    blocages = self.sessions.lister_blocages()
+                except Exception as exc:  # noqa: BLE001
+                    self._file.put(("erreur", str(exc)))
+                    return
+                self._file.put(("etat", etat, mot_de_passe, connexions, blocages))
+
+            threading.Thread(target=recolter, daemon=True).start()
+
+        self._vider_file()
+        self.after(1500, self._rafraichir)
+
+    def _vider_file(self) -> None:
+        try:
+            while True:
+                message = self._file.get_nowait()
+                if message[0] == "etat":
+                    self._appliquer_etat(*message[1:])
+                elif message[0] == "message":
+                    self.statut.configure(text=message[1])
+                elif message[0] == "erreur":
+                    self.statut.configure(text=f"erreur : {message[1]}")
+        except queue.Empty:
+            return
+
+    def _appliquer_etat(self, etat, mot_de_passe, connexions, blocages) -> None:
+        self._occupe = False
         self.etat_interface.configure(
-            text="● en marche" if etat["interface_active"] else "● arrêtée",
+            text="en marche" if etat["interface_active"] else "arretee",
             foreground=VERT if etat["interface_active"] else ROUGE,
         )
         self.adresse_locale.configure(
             text=etat["url_locale"]
-            + ("  (instance lancée ailleurs)" if etat["interface_externe"] else "")
+            + ("  (instance lancee ailleurs)" if etat["interface_externe"] else "")
         )
         self.etat_tunnel.configure(
-            text="● connecté"
+            text="connecte"
             if etat["tunnel_actif"]
-            else ("● démarrage…" if etat["tunnel_lance"] else "● arrêté"),
+            else ("demarrage..." if etat["tunnel_lance"] else "arrete"),
             foreground=VERT
             if etat["tunnel_actif"]
             else (GRIS if etat["tunnel_lance"] else ROUGE),
@@ -578,17 +626,16 @@ class Console(tk.Tk):
             text=(
                 f"sous-domaine : {etat['hostname']}"
                 if etat["hostname"]
-                else "aucun tunnel nommé configuré"
+                else "aucun tunnel nomme configure"
             )
             + ("" if etat["tunnel_disponible"] else " · cloudflared introuvable")
         )
         self.mot_de_passe.configure(
-            text="mot de passe : " + self._texte_mot_de_passe()
+            text="mot de passe : " + (mot_de_passe or "inconnu (instance lancee ailleurs)")
         )
-        self._rafraichir_connexions()
+        self._dessiner_connexions(connexions, blocages)
         self._ecrire("interface", etat["journal_interface"])
         self._ecrire("tunnel", etat["journal_tunnel"])
-        self.after(1500, self._rafraichir)
 
     def _ecrire(self, nom: str, contenu: str) -> None:
         zone = self.zones[nom]
@@ -607,12 +654,26 @@ class Console(tk.Tk):
             return
         choix = DialogueFermeture(self).resultat
         if choix == "arreter":
-            self.controleur.tout_arreter()
-            self.destroy()
+            self.statut.configure(text="Arret en cours...")
+
+            def arreter() -> None:
+                self.controleur.tout_arreter()
+                self._file.put(("ferme",))
+
+            threading.Thread(target=arreter, daemon=True).start()
+            self._attendre_fermeture()
         elif choix == "laisser":
-            # les processus enfants survivent a la fermeture de la console
             self.destroy()
 
+    def _attendre_fermeture(self) -> None:
+        try:
+            message = self._file.get_nowait()
+            if message[0] == "ferme":
+                self.destroy()
+                return
+        except queue.Empty:
+            pass
+        self.after(200, self._attendre_fermeture)
 
 class DialogueFermeture(tk.Toplevel):
     """Demande quoi faire des processus avant de fermer la console."""
