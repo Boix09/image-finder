@@ -61,6 +61,19 @@ REMOTE_THUMB_SLOTS = threading.BoundedSemaphore(3)
 ZIP_MAX_BYTES = 900 * 1024 * 1024
 
 
+def _basic_auth_ok(incoming, expected: str) -> bool:
+    """Verifie l'authentification HTTP Basic (utilisateur : imagefinder)."""
+    if not expected:
+        return True
+    auth = incoming.authorization
+    return bool(
+        auth is not None
+        and auth.type == "basic"
+        and hmac.compare_digest(auth.username or "", "imagefinder")
+        and hmac.compare_digest(auth.password or "", expected)
+    )
+
+
 class ApiError(Exception):
     def __init__(self, message: str, status: int = 400) -> None:
         super().__init__(message)
@@ -195,20 +208,12 @@ def create_app(
             return None
 
         expected = app.config["IMAGE_FINDER_PASSWORD"]
-        if expected:
-            auth = request.authorization
-            valid = (
-                auth is not None
-                and auth.type == "basic"
-                and hmac.compare_digest(auth.username or "", "imagefinder")
-                and hmac.compare_digest(auth.password or "", expected)
+        if expected and not _basic_auth_ok(request, expected):
+            return Response(
+                "Authentification requise.",
+                status=401,
+                headers={"WWW-Authenticate": 'Basic realm="Image Finder"'},
             )
-            if not valid:
-                return Response(
-                    "Authentification requise.",
-                    status=401,
-                    headers={"WWW-Authenticate": 'Basic realm="Image Finder"'},
-                )
 
         if (
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -312,6 +317,12 @@ def create_app(
 
     @app.get("/healthz")
     def health():
+        # Sonde de sante : doit rester joignable sans mot de passe (Docker,
+        # supervision), mais sans divulguer la version a un inconnu quand
+        # l'interface est exposee (tunnel, reverse proxy).
+        password = app.config["IMAGE_FINDER_PASSWORD"]
+        if password and not _basic_auth_ok(request, password):
+            return jsonify(ok=True)
         return jsonify(ok=True, app="image-finder", version=VERSION)
 
     @app.get("/api/state")

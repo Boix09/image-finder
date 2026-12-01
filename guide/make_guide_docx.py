@@ -114,9 +114,14 @@ def build() -> Path:
     section.left_margin = Inches(0.9)
     section.right_margin = Inches(0.9)
 
+    public_url = ""
+    url_file = HERE / "tunnel-url.txt"
+    if url_file.exists():
+        public_url = url_file.read_text(encoding="utf-8").strip()
+
     # ── page de titre ─────────────────────────────────────────────────
     title = doc.add_paragraph()
-    title.paragraph_format.space_before = Pt(40)
+    title.paragraph_format.space_before = Pt(36)
     run = title.add_run("Image Finder")
     run.font.size = Pt(34)
     run.bold = True
@@ -128,13 +133,14 @@ def build() -> Path:
     run.font.color.rgb = GREY
 
     doc.add_paragraph()
-    info = doc.add_table(rows=4, cols=2)
+    info = doc.add_table(rows=5, cols=2)
     info.style = "Light List Accent 1"
     info.alignment = WD_TABLE_ALIGNMENT.CENTER
     rows = [
         ("Version de l'application", VERSION),
+        ("Méthode choisie", "Tunnel Cloudflare"),
         ("Ordinateur", "xuxi — Windows"),
-        ("Adresse Tailscale du PC", "100.89.155.125"),
+        ("Dernière adresse publique", public_url or "lancer demarrer-tunnel.bat"),
         ("Document généré le", date.today().strftime("%d/%m/%Y")),
     ]
     for index, (label, value) in enumerate(rows):
@@ -146,14 +152,17 @@ def build() -> Path:
                     run.font.size = Pt(9.5)
         for run in info.cell(index, 0).paragraphs[0].runs:
             run.bold = True
+    for run in info.cell(3, 1).paragraphs[0].runs:
+        run.font.name = "Consolas"
+        run.font.size = Pt(9)
 
     doc.add_paragraph()
     note(
         doc,
         "l'interface web est la même que sur l'ordinateur : recherche, galerie, "
         "corbeille, doublons, rangement, export .zip. Un mot de passe est "
-        "obligatoire dès que l'application n'écoute plus seulement sur "
-        "127.0.0.1. Le nom d'utilisateur est toujours imagefinder.",
+        "obligatoire dès que l'application est joignable depuis l'extérieur. "
+        "Le nom d'utilisateur est toujours imagefinder.",
         "Principe",
     )
 
@@ -164,66 +173,89 @@ def build() -> Path:
     bullets(
         doc,
         [
-            ("Installer Tailscale sur le téléphone ", "avec le même compte que sur le PC."),
-            ("Double-cliquer sur ", "start-telephone.bat — il génère un mot de passe et démarre."),
-            ("Ouvrir ", "http://100.89.155.125:8420/ sur le téléphone, puis saisir le mot de passe."),
+            ("Sur le PC, double-cliquer sur ", "demarrer-tunnel.bat."),
+            ("Lire l'adresse affichée ", "« Adresse publique : https://…trycloudflare.com »."),
+            ("Sur le téléphone, ouvrir cette adresse ", "puis saisir imagefinder et le mot de passe affiché."),
         ],
         numbered=True,
     )
     code(
         doc,
         """
-Adresse affichee au demarrage :
-  http://192.168.100.60:8420/   (meme Wi-Fi)
-  http://100.89.155.125:8420/   (Tailscale, partout)
+============================================================
+  Adresse publique : https://exemple-mots-aleatoires.trycloudflare.com
+  Utilisateur      : imagefinder
+  Mot de passe     : celui affiche par le script
+  Ctrl+C pour fermer le tunnel
+============================================================
 """,
     )
     doc.add_picture(str(HERE / "poste.png"), width=Inches(6.3))
     doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
     small(doc, "L'interface sur l'ordinateur : barre de recherche, dossiers à gauche, galerie à droite.")
 
-    # ── option 1 ────────────────────────────────────────────────────
-    doc.add_heading("1. Le plus simple : le même Wi-Fi", level=1)
+    # ── option 1 : cloudflare ───────────────────────────────────────
+    doc.add_heading("1. Tunnel Cloudflare (recommandé)", level=1)
     doc.add_paragraph(
-        "À la maison, le téléphone et l'ordinateur sont sur le même réseau : "
-        "aucune installation supplémentaire n'est nécessaire."
+        "Le tunnel rend l'interface joignable depuis Internet sans toucher à la box : "
+        "aucune redirection de port, aucune adresse IP à retenir, et ça fonctionne "
+        "en 4G comme en Wi-Fi."
     )
     code(
         doc,
         """
 cd /d D:\\easyshopeht\\image_finder
-set IMAGE_FINDER_WEB_PASSWORD=mon-secret
-python web_app.py --host 0.0.0.0 --port 8420
+demarrer-tunnel.bat
 """,
     )
     bullets(
         doc,
         [
-            "Ouvrir sur le téléphone l'adresse « meme Wi-Fi » affichée au démarrage.",
-            "Utilisateur : imagefinder — mot de passe : celui choisi ci-dessus.",
-            "« Ajouter à l'écran d'accueil » crée une icône comme une application.",
+            ("Étape 1 : ", "le script démarre l'interface locale avec un mot de passe."),
+            ("Étape 2 : ", "il ouvre le tunnel et affiche l'adresse publique."),
+            ("Sur le téléphone : ", "ouvrir l'adresse, saisir imagefinder + le mot de passe, puis « Ajouter à l'écran d'accueil »."),
         ],
         numbered=True,
     )
     note(
         doc,
-        "au premier lancement, Windows demande d'autoriser Python dans le pare-feu. "
-        "Cocher « réseaux privés » uniquement.",
-        "Pare-feu",
+        "l'adresse change à chaque lancement (tunnel « rapide », sans compte Cloudflare). "
+        "Pour une adresse fixe : cloudflared tunnel login, puis un tunnel nommé dans un "
+        "compte Cloudflare avec un domaine.",
+        "Adresse changeante",
+    )
+    note(
+        doc,
+        "Cloudflare limite parfois la création de tunnels rapides (erreur 429). Le script "
+        "bascule alors automatiquement sur serveo (adresse …serveousercontent.com) : même "
+        "usage, même mot de passe.",
+        "Si Cloudflare refuse",
+    )
+    doc.add_paragraph("Les mêmes commandes à la main, si besoin :")
+    code(
+        doc,
+        """
+REM fenetre 1
+python web_app.py --port 8420 --password "mon-secret"
+
+REM fenetre 2
+python tunnel.py --port 8420
+REM equivalent : cloudflared tunnel --url http://127.0.0.1:8420 --no-autoupdate
+""",
     )
 
-    # ── option 2 ────────────────────────────────────────────────────
-    doc.add_heading("2. Partout : Tailscale (recommandé)", level=1)
+    # ── option 2 : tailscale ────────────────────────────────────────
+    doc.add_heading("2. Tailscale (adresse fixe, sans tunnel public)", level=1)
     doc.add_paragraph(
-        "Tailscale est déjà installé sur l'ordinateur (adresse 100.89.155.125, "
-        "machine xuxi). Il crée un réseau privé entre tes appareils : ça fonctionne "
-        "en Wi-Fi comme en 4G, sans ouvrir de port sur la box."
+        "Tailscale est déjà installé sur l'ordinateur (adresse 100.89.155.125, machine "
+        "xuxi). Il crée un réseau privé entre tes appareils : rien n'est exposé sur "
+        "Internet et l'adresse ne change jamais."
     )
     bullets(
         doc,
         [
             ("Sur le téléphone : ", "installer Tailscale (App Store / Play Store) et se connecter avec le même compte."),
-            ("Sur l'ordinateur : ", "lancer start-telephone.bat (ou la commande de la section 1)."),
+            ("Sur l'ordinateur : ", "lancer start-telephone.bat."),
             ("Sur le téléphone : ", "ouvrir http://100.89.155.125:8420/."),
         ],
         numbered=True,
@@ -232,55 +264,43 @@ python web_app.py --host 0.0.0.0 --port 8420
     doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
     small(doc, "La même interface à l'écran d'un téléphone (format 414 × 896).")
 
-    # ── option 3 ────────────────────────────────────────────────────
-    doc.add_heading("3. Sans Tailscale : Cloudflare Tunnel", level=1)
-    doc.add_paragraph(
-        "Utile pour montrer l'interface à quelqu'un qui n'est pas sur ton réseau Tailscale."
-    )
-    code(doc, "cloudflared tunnel --url http://127.0.0.1:8420")
-    doc.add_paragraph(
-        "Cloudflare affiche une adresse https://…trycloudflare.com utilisable partout. "
-        "Le mot de passe reste nécessaire. Équivalents : ngrok http 8420, ssh -R, "
-        "ou un serveur avec nginx et Let's Encrypt."
-    )
-
-    # ── raccourci + securite ────────────────────────────────────────
-    doc.add_heading("Le raccourci start-telephone.bat", level=1)
-    doc.add_paragraph(
-        "Le fichier se trouve dans le dossier de l'application. Un double-clic suffit : "
-        "il génère un mot de passe pour la session, démarre le serveur sur toutes les "
-        "interfaces réseau et affiche les adresses à saisir sur le téléphone."
-    )
+    # ── option 3 : wifi ─────────────────────────────────────────────
+    doc.add_heading("3. Même Wi-Fi (à la maison, sans rien installer)", level=1)
     code(
         doc,
         """
-Mot de passe genere pour cette session : xxxxxxxxx
-Demarrage de l'interface sur toutes les interfaces reseau...
-Identifiants : utilisateur "imagefinder", mot de passe ci-dessus.
+set IMAGE_FINDER_WEB_PASSWORD=mon-secret
+python web_app.py --host 0.0.0.0 --port 8420
 """,
     )
+    doc.add_paragraph(
+        "Le démarrage affiche l'adresse locale à ouvrir, par exemple "
+        "http://192.168.100.60:8420/. Windows demande d'autoriser Python dans le "
+        "pare-feu au premier lancement : cocher « réseaux privés » uniquement."
+    )
 
+    # ── securite ────────────────────────────────────────────────────
     doc.add_heading("Sécurité", level=1)
     bullets(
         doc,
         [
-            ("--host 0.0.0.0 ", "expose l'interface à tout appareil qui peut joindre la machine : mot de passe obligatoire, et uniquement sur un réseau de confiance."),
+            ("Le tunnel expose l'interface à Internet : ", "mot de passe obligatoire, long et unique — demarrer-tunnel.bat en génère un à chaque lancement."),
             ("--insecure ", "existe pour un test ponctuel, jamais pour un usage réel."),
-            ("Couper l'accès : ", "Ctrl+C dans la fenêtre du serveur, ou tailscale down sur l'ordinateur."),
-            ("Changer de port : ", "--port 8490. État du service : /healthz."),
+            ("/healthz ", "reste joignable sans mot de passe mais ne divulgue plus la version."),
+            ("Couper l'accès : ", "Ctrl+C dans la fenêtre du tunnel, ou tailscale down pour le mode Tailscale."),
         ],
     )
 
     doc.add_heading("Dépannage", level=1)
-    table = doc.add_table(rows=6, cols=2)
-    table.style = "Light Grid Accent 1"
     entries = [
-        ("Le téléphone ne charge rien", "Vérifier que le PC et le téléphone sont sur le même Wi-Fi, ou que Tailscale est actif des deux côtés."),
-        ("« Mot de passe refusé »", "Utilisateur imagefinder (en minuscules). Si le mot de passe a été généré par le .bat, il change à chaque lancement."),
-        ("Le port est déjà utilisé", "python web_app.py --port 8421"),
-        ("L'adresse IP a changé", "Elle est réaffichée à chaque démarrage ; pour une adresse fixe, utiliser Tailscale."),
-        ("Rien ne s'affiche dans la galerie", "Les vignettes se chargent après la recherche : patienter quelques secondes."),
+        ("Le téléphone ne charge rien", "L'adresse change à chaque lancement : reprendre celle affichée par le script, puis réessayer après quelques secondes."),
+        ("« Authentification requise » en boucle", "Utilisateur imagefinder en minuscules ; mot de passe = celui affiché par demarrer-tunnel.bat."),
+        ("Erreur 429 côté Cloudflare", "Le script bascule sur serveo automatiquement ; sinon python tunnel.py --driver serveo."),
+        ("Le port est déjà utilisé", "python web_app.py --port 8421 puis python tunnel.py --port 8421."),
+        ("Page d'avertissement du tunnel", "Normale sur les tunnels gratuits : un clic sur « continuer » suffit."),
     ]
+    table = doc.add_table(rows=len(entries) + 1, cols=2)
+    table.style = "Light Grid Accent 1"
     table.cell(0, 0).text = "Symptôme"
     table.cell(0, 1).text = "Solution"
     for index, (symptom, solution) in enumerate(entries, start=1):
@@ -295,16 +315,18 @@ Identifiants : utilisateur "imagefinder", mot de passe ci-dessus.
         for run in cell.paragraphs[0].runs:
             run.bold = True
 
+    # ── commandes ───────────────────────────────────────────────────
     doc.add_heading("Commandes du quotidien", level=1)
-    table = doc.add_table(rows=5, cols=2)
-    table.style = "Light List Accent 1"
     commands = [
         ("Interface locale", "python web_app.py --open"),
-        ("Interface pour le téléphone", "start-telephone.bat"),
+        ("Téléphone (tunnel)", "demarrer-tunnel.bat"),
+        ("Téléphone (Tailscale / Wi-Fi)", "start-telephone.bat"),
         ("Recherche en ligne de commande", 'python image_finder.py "chat -logo" -o chats -n 8'),
         ("Export .zip d'un dossier", "bouton ⤓ sur le dossier, ou /api/folder/zip?folder=nom"),
         ("Tests", "python -m pytest"),
     ]
+    table = doc.add_table(rows=len(commands), cols=2)
+    table.style = "Light List Accent 1"
     for index, (label, value) in enumerate(commands):
         table.cell(index, 0).text = label
         table.cell(index, 1).text = value
@@ -313,18 +335,18 @@ Identifiants : utilisateur "imagefinder", mot de passe ci-dessus.
             for paragraph in cell.paragraphs:
                 for run in paragraph.runs:
                     run.font.size = Pt(9.5)
-                    if cell is row.cells[1]:
-                        run.font.name = "Consolas"
-                        run.font.size = Pt(9)
+        for run in row.cells[1].paragraphs[0].runs:
+            run.font.name = "Consolas"
+            run.font.size = Pt(9)
 
     doc.add_paragraph()
     small(
         doc,
         "Guide complet en Markdown dans ACCES_TELEPHONE.md (versionné avec le code). "
-        f"Image Finder {VERSION} — document généré automatiquement.",
+        f"Image Finder {VERSION} — document généré automatiquement par "
+        "guide/make_guide_docx.py.",
     )
 
-    # pied de page
     footer = doc.sections[0].footer.paragraphs[0]
     footer.text = f"Image Finder {VERSION} — Guide d'accès depuis le téléphone"
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER

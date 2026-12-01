@@ -32,3 +32,7 @@ provider_weights.json
 # Guide .docx/.pdf : sorties generees (python guide/make_guide_docx.py)
 guide/*.docx
 guide/*.pdf
+
+# Secrets locaux du guide (mot de passe du tunnel)
+guide/tunnel-password.txt
+guide/tunnel-url.txt
