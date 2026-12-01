@@ -28,3 +28,7 @@ provider_weights.json
 
 # Raccourcis Windows
 *.lnk
+
+# Guide .docx/.pdf : sorties generees (python guide/make_guide_docx.py)
+guide/*.docx
+guide/*.pdf

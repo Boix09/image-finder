@@ -1,0 +1,342 @@
+"""Genere le guide d'acces au telephone au format .docx (Word).
+
+Usage : python guide/make_guide_docx.py
+Sortie : guide/Guide-Acces-Telephone.docx
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+from docx import Document
+from docx.enum.section import WD_SECTION
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches, Pt, RGBColor
+
+HERE = Path(__file__).resolve().parent
+VERSION = (HERE.parent / "VERSION").read_text(encoding="utf-8").strip()
+
+ACCENT = RGBColor(0x1F, 0x6F, 0xEB)
+GREY = RGBColor(0x55, 0x5B, 0x66)
+CODE_BG = "F2F4F7"
+NOTE_BG = "EAF2FE"
+
+
+def shade(paragraph, colour: str) -> None:
+    element = OxmlElement("w:shd")
+    element.set(qn("w:val"), "clear")
+    element.set(qn("w:fill"), colour)
+    paragraph._p.get_or_add_pPr().append(element)
+
+
+def left_bar(paragraph, colour: str = "1F6FEB") -> None:
+    borders = OxmlElement("w:pBdr")
+    left = OxmlElement("w:left")
+    left.set(qn("w:val"), "single")
+    left.set(qn("w:sz"), "18")
+    left.set(qn("w:space"), "6")
+    left.set(qn("w:color"), colour)
+    borders.append(left)
+    paragraph._p.get_or_add_pPr().append(borders)
+
+
+def code(doc, lines: str):
+    paragraph = doc.add_paragraph()
+    paragraph.paragraph_format.space_before = Pt(4)
+    paragraph.paragraph_format.space_after = Pt(8)
+    paragraph.paragraph_format.left_indent = Inches(0.12)
+    shade(paragraph, CODE_BG)
+    left_bar(paragraph, "3C4043")
+    for index, line in enumerate(lines.strip("\n").split("\n")):
+        run = paragraph.add_run(line)
+        run.font.name = "Consolas"
+        run.font.size = Pt(9.5)
+        run._element.rPr.rFonts.set(qn("w:eastAsia"), "Consolas")
+        if index < len(lines.strip("\n").split("\n")) - 1:
+            run.add_break()
+    return paragraph
+
+
+def note(doc, text: str, bold_prefix: str = "A savoir") -> None:
+    paragraph = doc.add_paragraph()
+    paragraph.paragraph_format.space_before = Pt(6)
+    paragraph.paragraph_format.space_after = Pt(6)
+    shade(paragraph, NOTE_BG)
+    left_bar(paragraph, "1F6FEB")
+    run = paragraph.add_run(f"{bold_prefix} : ")
+    run.bold = True
+    run.font.size = Pt(10)
+    run2 = paragraph.add_run(text)
+    run2.font.size = Pt(10)
+
+
+def bullets(doc, items, numbered: bool = False):
+    style = "List Number" if numbered else "List Bullet"
+    for item in items:
+        paragraph = doc.add_paragraph(style=style)
+        paragraph.paragraph_format.space_after = Pt(3)
+        if isinstance(item, tuple):
+            lead, rest = item
+            run = paragraph.add_run(lead)
+            run.bold = True
+            paragraph.add_run(rest)
+        else:
+            paragraph.add_run(item)
+
+
+def small(doc, text: str):
+    paragraph = doc.add_paragraph()
+    run = paragraph.add_run(text)
+    run.font.size = Pt(8.5)
+    run.font.color.rgb = GREY
+    return paragraph
+
+
+def build() -> Path:
+    doc = Document()
+
+    # Styles de base
+    normal = doc.styles["Normal"]
+    normal.font.name = "Calibri"
+    normal.font.size = Pt(11)
+    for name in ("Heading 1", "Heading 2"):
+        style = doc.styles[name]
+        style.font.color.rgb = ACCENT
+        style.font.name = "Calibri"
+
+    section = doc.sections[0]
+    section.top_margin = Inches(0.8)
+    section.bottom_margin = Inches(0.8)
+    section.left_margin = Inches(0.9)
+    section.right_margin = Inches(0.9)
+
+    # ── page de titre ─────────────────────────────────────────────────
+    title = doc.add_paragraph()
+    title.paragraph_format.space_before = Pt(40)
+    run = title.add_run("Image Finder")
+    run.font.size = Pt(34)
+    run.bold = True
+    run.font.color.rgb = ACCENT
+
+    subtitle = doc.add_paragraph()
+    run = subtitle.add_run("Guide d'utilisation depuis le téléphone")
+    run.font.size = Pt(17)
+    run.font.color.rgb = GREY
+
+    doc.add_paragraph()
+    info = doc.add_table(rows=4, cols=2)
+    info.style = "Light List Accent 1"
+    info.alignment = WD_TABLE_ALIGNMENT.CENTER
+    rows = [
+        ("Version de l'application", VERSION),
+        ("Ordinateur", "xuxi — Windows"),
+        ("Adresse Tailscale du PC", "100.89.155.125"),
+        ("Document généré le", date.today().strftime("%d/%m/%Y")),
+    ]
+    for index, (label, value) in enumerate(rows):
+        info.cell(index, 0).text = label
+        info.cell(index, 1).text = value
+        for cell in (info.cell(index, 0), info.cell(index, 1)):
+            for paragraph in cell.paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(9.5)
+        for run in info.cell(index, 0).paragraphs[0].runs:
+            run.bold = True
+
+    doc.add_paragraph()
+    note(
+        doc,
+        "l'interface web est la même que sur l'ordinateur : recherche, galerie, "
+        "corbeille, doublons, rangement, export .zip. Un mot de passe est "
+        "obligatoire dès que l'application n'écoute plus seulement sur "
+        "127.0.0.1. Le nom d'utilisateur est toujours imagefinder.",
+        "Principe",
+    )
+
+    doc.add_page_break()
+
+    # ── en une minute ────────────────────────────────────────────────
+    doc.add_heading("En une minute", level=1)
+    bullets(
+        doc,
+        [
+            ("Installer Tailscale sur le téléphone ", "avec le même compte que sur le PC."),
+            ("Double-cliquer sur ", "start-telephone.bat — il génère un mot de passe et démarre."),
+            ("Ouvrir ", "http://100.89.155.125:8420/ sur le téléphone, puis saisir le mot de passe."),
+        ],
+        numbered=True,
+    )
+    code(
+        doc,
+        """
+Adresse affichee au demarrage :
+  http://192.168.100.60:8420/   (meme Wi-Fi)
+  http://100.89.155.125:8420/   (Tailscale, partout)
+""",
+    )
+    doc.add_picture(str(HERE / "poste.png"), width=Inches(6.3))
+    doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+    small(doc, "L'interface sur l'ordinateur : barre de recherche, dossiers à gauche, galerie à droite.")
+
+    # ── option 1 ────────────────────────────────────────────────────
+    doc.add_heading("1. Le plus simple : le même Wi-Fi", level=1)
+    doc.add_paragraph(
+        "À la maison, le téléphone et l'ordinateur sont sur le même réseau : "
+        "aucune installation supplémentaire n'est nécessaire."
+    )
+    code(
+        doc,
+        """
+cd /d D:\\easyshopeht\\image_finder
+set IMAGE_FINDER_WEB_PASSWORD=mon-secret
+python web_app.py --host 0.0.0.0 --port 8420
+""",
+    )
+    bullets(
+        doc,
+        [
+            "Ouvrir sur le téléphone l'adresse « meme Wi-Fi » affichée au démarrage.",
+            "Utilisateur : imagefinder — mot de passe : celui choisi ci-dessus.",
+            "« Ajouter à l'écran d'accueil » crée une icône comme une application.",
+        ],
+        numbered=True,
+    )
+    note(
+        doc,
+        "au premier lancement, Windows demande d'autoriser Python dans le pare-feu. "
+        "Cocher « réseaux privés » uniquement.",
+        "Pare-feu",
+    )
+
+    # ── option 2 ────────────────────────────────────────────────────
+    doc.add_heading("2. Partout : Tailscale (recommandé)", level=1)
+    doc.add_paragraph(
+        "Tailscale est déjà installé sur l'ordinateur (adresse 100.89.155.125, "
+        "machine xuxi). Il crée un réseau privé entre tes appareils : ça fonctionne "
+        "en Wi-Fi comme en 4G, sans ouvrir de port sur la box."
+    )
+    bullets(
+        doc,
+        [
+            ("Sur le téléphone : ", "installer Tailscale (App Store / Play Store) et se connecter avec le même compte."),
+            ("Sur l'ordinateur : ", "lancer start-telephone.bat (ou la commande de la section 1)."),
+            ("Sur le téléphone : ", "ouvrir http://100.89.155.125:8420/."),
+        ],
+        numbered=True,
+    )
+    doc.add_picture(str(HERE / "telephone.png"), width=Inches(2.5))
+    doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+    small(doc, "La même interface à l'écran d'un téléphone (format 414 × 896).")
+
+    # ── option 3 ────────────────────────────────────────────────────
+    doc.add_heading("3. Sans Tailscale : Cloudflare Tunnel", level=1)
+    doc.add_paragraph(
+        "Utile pour montrer l'interface à quelqu'un qui n'est pas sur ton réseau Tailscale."
+    )
+    code(doc, "cloudflared tunnel --url http://127.0.0.1:8420")
+    doc.add_paragraph(
+        "Cloudflare affiche une adresse https://…trycloudflare.com utilisable partout. "
+        "Le mot de passe reste nécessaire. Équivalents : ngrok http 8420, ssh -R, "
+        "ou un serveur avec nginx et Let's Encrypt."
+    )
+
+    # ── raccourci + securite ────────────────────────────────────────
+    doc.add_heading("Le raccourci start-telephone.bat", level=1)
+    doc.add_paragraph(
+        "Le fichier se trouve dans le dossier de l'application. Un double-clic suffit : "
+        "il génère un mot de passe pour la session, démarre le serveur sur toutes les "
+        "interfaces réseau et affiche les adresses à saisir sur le téléphone."
+    )
+    code(
+        doc,
+        """
+Mot de passe genere pour cette session : xxxxxxxxx
+Demarrage de l'interface sur toutes les interfaces reseau...
+Identifiants : utilisateur "imagefinder", mot de passe ci-dessus.
+""",
+    )
+
+    doc.add_heading("Sécurité", level=1)
+    bullets(
+        doc,
+        [
+            ("--host 0.0.0.0 ", "expose l'interface à tout appareil qui peut joindre la machine : mot de passe obligatoire, et uniquement sur un réseau de confiance."),
+            ("--insecure ", "existe pour un test ponctuel, jamais pour un usage réel."),
+            ("Couper l'accès : ", "Ctrl+C dans la fenêtre du serveur, ou tailscale down sur l'ordinateur."),
+            ("Changer de port : ", "--port 8490. État du service : /healthz."),
+        ],
+    )
+
+    doc.add_heading("Dépannage", level=1)
+    table = doc.add_table(rows=6, cols=2)
+    table.style = "Light Grid Accent 1"
+    entries = [
+        ("Le téléphone ne charge rien", "Vérifier que le PC et le téléphone sont sur le même Wi-Fi, ou que Tailscale est actif des deux côtés."),
+        ("« Mot de passe refusé »", "Utilisateur imagefinder (en minuscules). Si le mot de passe a été généré par le .bat, il change à chaque lancement."),
+        ("Le port est déjà utilisé", "python web_app.py --port 8421"),
+        ("L'adresse IP a changé", "Elle est réaffichée à chaque démarrage ; pour une adresse fixe, utiliser Tailscale."),
+        ("Rien ne s'affiche dans la galerie", "Les vignettes se chargent après la recherche : patienter quelques secondes."),
+    ]
+    table.cell(0, 0).text = "Symptôme"
+    table.cell(0, 1).text = "Solution"
+    for index, (symptom, solution) in enumerate(entries, start=1):
+        table.cell(index, 0).text = symptom
+        table.cell(index, 1).text = solution
+    for row in table.rows:
+        for cell in row.cells:
+            for paragraph in cell.paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(9.5)
+    for cell in table.rows[0].cells:
+        for run in cell.paragraphs[0].runs:
+            run.bold = True
+
+    doc.add_heading("Commandes du quotidien", level=1)
+    table = doc.add_table(rows=5, cols=2)
+    table.style = "Light List Accent 1"
+    commands = [
+        ("Interface locale", "python web_app.py --open"),
+        ("Interface pour le téléphone", "start-telephone.bat"),
+        ("Recherche en ligne de commande", 'python image_finder.py "chat -logo" -o chats -n 8'),
+        ("Export .zip d'un dossier", "bouton ⤓ sur le dossier, ou /api/folder/zip?folder=nom"),
+        ("Tests", "python -m pytest"),
+    ]
+    for index, (label, value) in enumerate(commands):
+        table.cell(index, 0).text = label
+        table.cell(index, 1).text = value
+    for row in table.rows:
+        for cell in row.cells:
+            for paragraph in cell.paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(9.5)
+                    if cell is row.cells[1]:
+                        run.font.name = "Consolas"
+                        run.font.size = Pt(9)
+
+    doc.add_paragraph()
+    small(
+        doc,
+        "Guide complet en Markdown dans ACCES_TELEPHONE.md (versionné avec le code). "
+        f"Image Finder {VERSION} — document généré automatiquement.",
+    )
+
+    # pied de page
+    footer = doc.sections[0].footer.paragraphs[0]
+    footer.text = f"Image Finder {VERSION} — Guide d'accès depuis le téléphone"
+    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for run in footer.runs:
+        run.font.size = Pt(8)
+        run.font.color.rgb = GREY
+
+    out = HERE / "Guide-Acces-Telephone.docx"
+    doc.save(out)
+    return out
+
+
+if __name__ == "__main__":
+    path = build()
+    print(f"ecrit : {path} ({path.stat().st_size / 1024:.0f} Ko)")
