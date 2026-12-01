@@ -19,7 +19,13 @@ from .downloader import download_candidates, finalize_selection, pick_best
 from .fileutil import safe_dirname, slugify
 from .report import write_gallery, write_manifest
 from .sources import search_images
-from .textutil import clean_query, matches_orientation, split_folder
+from .textutil import (
+    clean_query,
+    is_excluded,
+    matches_orientation,
+    parse_query,
+    split_folder,
+)
 
 DEFAULT_LIMIT = 10
 MAX_LIMIT = 60
@@ -173,6 +179,15 @@ def run_download(
     if not request:
         raise ValueError("demande vide : precisez un sujet (ex. : voiture de sport)")
 
+    # "chat -logo -dessin" : les mots precedés d'un tiret sont exclus des
+    # resultats et ne sont jamais envoyes aux moteurs de recherche.
+    request, excluded = parse_query(request)
+    if not request:
+        raise ValueError(
+            "demande vide : il ne reste que des exclusions. Precisez un sujet "
+            "(ex. : chat -logo)"
+        )
+
     if isinstance(source, str):
         sources = [source.strip().lower()]
     else:
@@ -218,6 +233,31 @@ def run_download(
         except Exception:
             weights = None
         candidates, source_errors = search_images(query, source, limit, weights)
+        if excluded:
+            log_buffer.write("Mots exclus : " + ", ".join(excluded) + "\n")
+            kept = [
+                candidate
+                for candidate in candidates
+                if not is_excluded(
+                    " ".join(
+                        [
+                            candidate.title or "",
+                            candidate.source_page or "",
+                            candidate.image_url or "",
+                        ]
+                    ),
+                    excluded,
+                )
+            ]
+            removed = len(candidates) - len(kept)
+            if kept:
+                log_buffer.write(f"{removed} resultat(s) ecarte(s)\n")
+                candidates = kept
+            else:
+                log_buffer.write(
+                    "Aucun resultat ne survit aux exclusions : "
+                    "liste complete conservee\n"
+                )
         _emit(
             progress,
             stage="search",

@@ -181,6 +181,26 @@ sur les sondages suivants, recherche terminée sans erreur JS.
 image (ou renommer) ne changeait rien dans le manifest**. Les entrées sont désormais
 mises à jour champ par champ (les valeurs vides ne écrasent pas l'existant).
 
+## 5 sexies. Cinquième passe (v3.9.0) : accès téléphone, mots exclus, export zip, contrat d'interface
+
+| # | Ajout | Détail |
+|---|-------|--------|
+| 1 | **Accès depuis le téléphone** | `web_app.py --host 0.0.0.0` affiche les adresses utiles : IP locale (`meme Wi-Fi`) et adresse Tailscale (`partout`). Les adaptateurs Docker/VirtualBox sont filtrés pour ne pas polluer la liste. Nouveau `start-telephone.bat` (mot de passe généré) et documentation `ACCES_TELEPHONE.md` (Wi-Fi, Tailscale déjà installé sur le PC, Cloudflare Tunnel). |
+| 2 | **Mots exclus** | `chat -logo -dessin`, et `'"sac a dos"'` entre guillemets pour une expression. `textutil.parse_query()` sépare sujet et exclusions, `textutil.is_excluded()` filtre sur des mots entiers ; les mots exclus ne sont **jamais envoyés** aux moteurs (le titre reste propre). Si toutes les images sont écartées, la liste complète est conservée avec une note dans le journal. Indice affiché sous la barre de recherche. |
+| 3 | **Export `.zip` d'un dossier** | `GET /api/folder/zip?folder=…` : images + `manifest.json` + `index.html`, archive temporaire supprimée après envoi, plafond 900 Mo, bouton ⤓ sur chaque dossier de la barre latérale (refusé pendant une recherche). |
+| 4 | **Tests de contrat d'interface** | `tests/test_ui_contract.py` : identifiants HTML utilisés par `app.js`, routes `/api/...` appelées, sources proposées vs `ALLOWED_SOURCES`, gestionnaires des boutons de dossier, et `node --check`. C'est ce type de test qui aurait détecté la route `/api/config/unsplash` manquante. |
+| 5 | **Bannière de démarrage fiable** | Sortie ligne par ligne (`sys.stdout.reconfigure`) : les adresses s'affichent aussi quand la sortie est redirigée vers un fichier ou un service. |
+| 6 | **Correction v3.8.1** | `JobManager._worker_alive` perdu lors de l'ajout du journal : toute recherche renvoyait 500. Attribut restauré + test de régression `test_soumission_d_un_job`. |
+
+Tests : **44 cas** (`python -m pytest`). Fichiers touchés :
+`web_app.py` (adresses locales), `imagefinder/textutil.py` (`parse_query`, `is_excluded`),
+`imagefinder/service.py` (filtrage des exclusions), `webui/server.py` (route zip),
+`webui/templates/index.html` (indice + en-tête de dossier), `webui/static/app.js` (bouton zip),
+`webui/static/app.css` (`.search-hint`, `.folder-zip`), `ACCES_TELEPHONE.md`,
+`start-telephone.bat`, `tests/test_ui_contract.py`, `tests/test_features_v39.py`.
+
+---
+
 ## 6. Limites connues (non corrigées)
 
 - **Pertinence heuristique** : pour Wikimedia Commons le titre est le nom du fichier, donc
@@ -190,7 +210,8 @@ mises à jour champ par champ (les valeurs vides ne écrasent pas l'existant).
 - **DuckDuckGo** : bloqué par challenge anti-robot (source inutilisable en pratique).
 - **Library of Congress** : renvoie 403 depuis ce réseau (blocage probablement géographique).
 - **FreeImageDomain** : service apparemment hors ligne.
-- **Aucun test automatisé** dans le dépôt (vérifications faites manuellement, voir §7).
+- **Tests** : 44 cas backend/contrat d'interface ; aucun test de bout en bout dans un
+  vrai navigateur (puppeteer/playwright non installés).
 - `install.py` ne configure que OpenCode ; il ne touche pas `~/.free-pi/agent/mcp.json`.
 - `/healthz` répond sans authentification (expose la version).
 

@@ -22,7 +22,13 @@ from .quality import PIL_AVAILABLE
 from .report import write_gallery, write_manifest
 from .service import run_download
 from .sources import search_images
-from .textutil import clean_query, matches_orientation, split_folder
+from .textutil import (
+    clean_query,
+    is_excluded,
+    matches_orientation,
+    parse_query,
+    split_folder,
+)
 
 SOURCE_LABELS = {
     "all": "Toutes les sources",
@@ -143,6 +149,15 @@ def run_direct(urls: list[str], output: Path, max_bytes: int, workers: int) -> i
 
 
 def run_search(raw_request: str, args, parser: argparse.ArgumentParser) -> int:
+    # Les mots exclus ("-logo") sont retires avant le nettoyage, qui les
+    # transformerait en simples mots du sujet.
+    raw_clean, excluded = parse_query(raw_request)
+    if excluded:
+        if not raw_clean.strip():
+            parser.error("il ne reste que des exclusions : precisez un sujet")
+        print("Exclus    : " + ", ".join(excluded))
+        raw_request = raw_clean
+
     try:
         query, output, folder = choose_output(raw_request, args)
     except ValueError as exc:
@@ -168,6 +183,12 @@ def run_search(raw_request: str, args, parser: argparse.ArgumentParser) -> int:
             print(f"Avertissement source {src}: {err}", file=sys.stderr)
     filtered = []
     for candidate in candidates:
+        if excluded and is_excluded(
+            " ".join([candidate.title or "", candidate.source_page or "",
+                      candidate.image_url or ""]),
+            excluded,
+        ):
+            continue
         if candidate.width and candidate.height:
             if args.min_side and min(candidate.width, candidate.height) < args.min_side:
                 continue
