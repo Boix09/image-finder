@@ -130,6 +130,7 @@
     els.selectionFolderName = $("#selectionFolderName");
     els.inboxToggle = $("#inboxToggle");
     els.previewToggle = $("#previewToggle");
+    els.localPasswordToggle = $("#localPasswordToggle");
     els.unsplashKeyField = $("#unsplashKeyField");
     els.unsplashKeyToggle = $("#unsplashKeyToggle");
     els.unsplashKey = $("#unsplashKey");
@@ -418,6 +419,13 @@
     if (data.preview_enabled !== undefined) {
       state.previewEnabled = Boolean(data.preview_enabled);
       if (els.previewToggle) els.previewToggle.checked = state.previewEnabled;
+    }
+
+    if (data.local_password !== undefined) {
+      state.localPassword = Boolean(data.local_password);
+      if (els.localPasswordToggle) {
+        els.localPasswordToggle.checked = state.localPassword;
+      }
     }
 
     if (data.api_keys_configured && typeof data.api_keys_configured === "object") {
@@ -2149,6 +2157,30 @@
         state.inboxMode = els.inboxToggle.checked;
       }
     });
+
+    if (els.localPasswordToggle) {
+      els.localPasswordToggle.addEventListener("change", async () => {
+        const voulu = els.localPasswordToggle.checked;
+        try {
+          const data = await api("/api/config/local-auth", {
+            method: "POST",
+            body: { enabled: voulu },
+          });
+          state.localPassword = Boolean(data.local_password);
+          els.localPasswordToggle.checked = state.localPassword;
+          showToast(
+            state.localPassword
+              ? "Mot de passe demandé aussi sur ce PC"
+              : "Ce PC entre sans mot de passe (Internet reste protégé)",
+            "info",
+            5000
+          );
+        } catch (error) {
+          els.localPasswordToggle.checked = !voulu;
+          showToast(error.message, "error", 6000);
+        }
+      });
+    }
 
     els.previewToggle.addEventListener("change", async () => {
       state.previewEnabled = els.previewToggle.checked;

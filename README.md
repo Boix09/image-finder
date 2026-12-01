@@ -306,6 +306,25 @@ Au premier demarrage avec `--password` (ou `IMAGE_FINDER_WEB_PASSWORD`), le comp
 `imagefinder` est cree avec ce mot de passe hache : rien ne change pour toi, et
 l'ancien mot de passe unique n'est plus stocke nulle part.
 
+## Mot de passe : ce PC ou Internet
+
+Par defaut, **ce PC entre sans mot de passe** (reglage « Mot de passe demande sur
+ce PC », decoche) : ouvrir `http://127.0.0.1:8420/` ne demande rien. Tout ce qui
+vient d'Internet (tunnel Cloudflare, proxy) exige toujours un compte — c'est
+verifie cote serveur, pas seulement cote navigateur.
+
+Reglage dans la barre laterale de l'interface (bascule « Mot de passe demande sur
+ce PC ») ou par API :
+
+```bat
+POST /api/config/local-auth   {"enabled": true}
+```
+
+Le contournement local s'applique uniquement aux requetes dont l'adresse source
+est `127.0.0.1` **et** qui ne portent aucune entete Cloudflare ou de proxy : une
+requete arrivee par le tunnel reste protegee, meme si elle atteint le serveur
+depuis la meme machine.
+
 ## Sessions, connexions et roles
 
 Une fois authentifie, le navigateur recoit un **cookie de session** suivi cote

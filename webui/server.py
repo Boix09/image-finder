@@ -211,6 +211,8 @@ def create_app(
             "user": utilisateur_courant(),
             "role": role_courant(),
             "host": request.host,
+            "local_password": bool(config.local_password),
+            "local_request": requete_locale(),
             "expected_user": compte_impose(),
             "active_job": jobs.active(),
             "password_protected": bool(
@@ -240,6 +242,14 @@ def create_app(
 
     def role_courant() -> str:
         return getattr(g, "role", "")
+
+    def requete_locale() -> bool:
+        """Vraie requete depuis ce PC (pas via le tunnel Cloudflare)."""
+        if request.headers.get("CF-Connecting-IP") or request.headers.get("CF-Ray"):
+            return False
+        if request.headers.get("X-Forwarded-For"):
+            return False
+        return (request.remote_addr or "") in {"127.0.0.1", "::1"}
 
     def hote_general() -> str:
         domaine = config.tunnel_domain
@@ -292,6 +302,13 @@ def create_app(
 
         expected = app.config["IMAGE_FINDER_PASSWORD"]
         protege = comptes.a_des_comptes() or bool(expected)
+
+        # Reglage « mot de passe sur ce PC » : desactive par defaut. Les requetes
+        # venant d'Internet (tunnel, proxy) restent protegees dans tous les cas.
+        if protege and requete_locale() and not config.local_password:
+            g.utilisateur = "local"
+            g.role = "owner"
+            return _csrf()
 
         if protege:
             # 1. session deja ouverte (cookie) : rien a redemander
@@ -916,6 +933,16 @@ def create_app(
             inbox_mode=library.config.inbox_mode,
             inbox_folder=library.config.inbox_folder,
         )
+
+    @app.post("/api/config/local-auth")
+    def api_config_local_auth():
+        exiger_proprietaire()
+        payload = json_payload()
+        if "enabled" not in payload:
+            raise ApiError("parametre « enabled » manquant")
+        config.local_password = bool(payload.get("enabled"))
+        config.save()
+        return jsonify(ok=True, local_password=config.local_password)
 
     @app.post("/api/config/preview")
     def api_config_preview():

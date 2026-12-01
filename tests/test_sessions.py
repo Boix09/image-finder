@@ -90,6 +90,9 @@ def test_session_expiree_ignoree(registre, monkeypatch):
 def app_session(tmp_path, library_dir):
     from webui.server import create_app
 
+    (tmp_path / "web_config.json").write_text(
+        '{"local_password": true}', encoding="utf-8"
+    )
     application = create_app(
         root=library_dir,
         config_path=tmp_path / "web_config.json",

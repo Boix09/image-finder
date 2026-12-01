@@ -19,6 +19,9 @@ DEFAULT_PREVIEW_ENABLED = True
 DEFAULT_CACHE_MAX_MB = 500
 DEFAULT_TRASH_DAYS = 7
 DEFAULT_TUNNEL_DOMAIN = ""
+# Par defaut, ce PC (127.0.0.1) n'a pas besoin de mot de passe ; l'acces par
+# Internet en exige toujours un.
+DEFAULT_LOCAL_PASSWORD = False
 
 # Sources qui requient une cle API
 API_KEY_SOURCES = ("unsplash", "pexels", "pixabay", "smithsonian", "brave")
@@ -56,6 +59,7 @@ class WebConfig:
         self._cache_max_mb = DEFAULT_CACHE_MAX_MB
         self._trash_days = DEFAULT_TRASH_DAYS
         self._tunnel_domain = DEFAULT_TUNNEL_DOMAIN
+        self._local_password = DEFAULT_LOCAL_PASSWORD
         self._api_keys: dict[str, str] = {source: "" for source in API_KEY_SOURCES}
         self.load()
 
@@ -90,6 +94,14 @@ class WebConfig:
     @property
     def cache_max_mb(self) -> int:
         return self._cache_max_mb
+
+    @property
+    def local_password(self) -> bool:
+        return self._local_password
+
+    @local_password.setter
+    def local_password(self, valeur: bool) -> None:
+        self._local_password = bool(valeur)
 
     @property
     def tunnel_domain(self) -> str:
@@ -147,6 +159,9 @@ class WebConfig:
         raw_trash = data.get("trash_days")
         if isinstance(raw_trash, int) and raw_trash >= 0:
             self._trash_days = raw_trash
+        raw_local = data.get("local_password")
+        if isinstance(raw_local, bool):
+            self._local_password = raw_local
         raw_domaine = data.get("tunnel_domain")
         if isinstance(raw_domaine, str) and raw_domaine.strip():
             self._tunnel_domain = raw_domaine.strip().lower()
@@ -205,6 +220,7 @@ class WebConfig:
             "cache_max_mb": self._cache_max_mb,
             "trash_days": self._trash_days,
             "tunnel_domain": self._tunnel_domain,
+            "local_password": self._local_password,
             "api_keys": dict(self._api_keys),
         }
         descriptor, temporary = tempfile.mkstemp(
