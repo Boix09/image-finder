@@ -218,7 +218,8 @@ class Controleur:
     def demarrer_tunnel(self, jetable: bool = False) -> str:
         if self.tunnel.vivant:
             return "tunnel deja en marche"
-        if self.tunnel_en_ligne():
+        # verification fraiche : le cache de la sonde peut dater d'avant un arret
+        if self.sonde_publique(intervalle=0):
             self.tunnel.externe = True
             return "tunnel deja connecte (lance ailleurs)"
         binaire = cloudflared_path()
