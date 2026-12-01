@@ -60,6 +60,7 @@ class WebConfig:
         self._trash_days = DEFAULT_TRASH_DAYS
         self._tunnel_domain = DEFAULT_TUNNEL_DOMAIN
         self._local_password = DEFAULT_LOCAL_PASSWORD
+        self._session_minutes = 720  # 12 h : duree de vie du cookie de session
         self._api_keys: dict[str, str] = {source: "" for source in API_KEY_SOURCES}
         self.load()
 
@@ -102,6 +103,15 @@ class WebConfig:
     @local_password.setter
     def local_password(self, valeur: bool) -> None:
         self._local_password = bool(valeur)
+
+    @property
+    def session_minutes(self) -> int:
+        return self._session_minutes
+
+    @session_minutes.setter
+    def session_minutes(self, valeur: int) -> None:
+        # 15 min minimum, 7 jours maximum
+        self._session_minutes = max(15, min(7 * 24 * 60, int(valeur)))
 
     @property
     def tunnel_domain(self) -> str:
@@ -159,6 +169,9 @@ class WebConfig:
         raw_trash = data.get("trash_days")
         if isinstance(raw_trash, int) and raw_trash >= 0:
             self._trash_days = raw_trash
+        raw_session = data.get("session_minutes")
+        if isinstance(raw_session, (int, float)) and not isinstance(raw_session, bool):
+            self.session_minutes = int(raw_session)
         raw_local = data.get("local_password")
         if isinstance(raw_local, bool):
             self._local_password = raw_local
@@ -221,6 +234,7 @@ class WebConfig:
             "trash_days": self._trash_days,
             "tunnel_domain": self._tunnel_domain,
             "local_password": self._local_password,
+            "session_minutes": self._session_minutes,
             "api_keys": dict(self._api_keys),
         }
         descriptor, temporary = tempfile.mkstemp(

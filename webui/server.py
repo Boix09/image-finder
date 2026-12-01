@@ -147,7 +147,11 @@ def create_app(
     # Etat runtime a cote du fichier de configuration : en production c'est
     # TOOL_ROOT/.state, et une application de test reste isolee.
     etat_dir = config.path.parent / ".state"
-    sessions = Sessions(sessions_path or (etat_dir / "sessions.json"))
+    sessions = Sessions(
+        sessions_path or (etat_dir / "sessions.json"),
+        duree_inactivite=float(config.session_minutes) * 60,
+        duree_absolue=max(float(config.session_minutes) * 60, 7 * 24 * 3600),
+    )
     limiteur = Limiteur(security_path or (etat_dir / "securite.json"))
     if password and not comptes.a_des_comptes():
         try:
@@ -218,6 +222,7 @@ def create_app(
             "role": role_courant(),
             "host": request.host,
             "local_password": bool(config.local_password),
+            "session_minutes": int(config.session_minutes),
             "security": limiteur.resume(),
             "local_request": requete_locale(),
             "expected_user": compte_impose(),
@@ -396,7 +401,7 @@ def create_app(
             response.set_cookie(
                 COOKIE_SESSION,
                 jeton,
-                max_age=12 * 3600,
+                max_age=int(config.session_minutes) * 60,
                 httponly=True,
                 samesite="Lax",
                 secure=securise,
@@ -961,6 +966,21 @@ def create_app(
         config.local_password = bool(payload.get("enabled"))
         config.save()
         return jsonify(ok=True, local_password=config.local_password)
+
+    @app.post("/api/config/session")
+    def api_config_session():
+        exiger_proprietaire()
+        payload = json_payload()
+        minutes = payload.get("minutes")
+        if not isinstance(minutes, (int, float)) or isinstance(minutes, bool):
+            raise ApiError("parametre « minutes » manquant")
+        config.session_minutes = int(minutes)
+        config.save()
+        # applique tout de suite : les sessions deja plus vieilles que la
+        # nouvelle limite sont considerees comme expirees
+        sessions.duree_inactivite = float(config.session_minutes) * 60
+        sessions.duree_absolue = max(float(config.session_minutes) * 60, 7 * 24 * 3600)
+        return jsonify(ok=True, session_minutes=int(config.session_minutes))
 
     @app.post("/api/config/preview")
     def api_config_preview():

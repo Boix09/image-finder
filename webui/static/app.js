@@ -131,6 +131,7 @@
     els.inboxToggle = $("#inboxToggle");
     els.previewToggle = $("#previewToggle");
     els.localPasswordToggle = $("#localPasswordToggle");
+    els.sessionSelect = $("#sessionSelect");
     els.unsplashKeyField = $("#unsplashKeyField");
     els.unsplashKeyToggle = $("#unsplashKeyToggle");
     els.unsplashKey = $("#unsplashKey");
@@ -237,6 +238,17 @@
     const minutes = Math.floor(total / 60);
     const rest = total % 60;
     return `${minutes} min ${String(rest).padStart(2, "0")} s`;
+  }
+
+  function formaterDuree(minutes) {
+    const valeur = Number(minutes) || 0;
+    if (valeur < 60) return `${valeur} minutes`;
+    if (valeur < 1440) {
+      const heures = Math.round(valeur / 60);
+      return `${heures} heure${heures > 1 ? "s" : ""}`;
+    }
+    const jours = Math.round(valeur / 1440);
+    return `${jours} jour${jours > 1 ? "s" : ""}`;
   }
 
   function formatDate(timestamp) {
@@ -425,6 +437,17 @@
       state.localPassword = Boolean(data.local_password);
       if (els.localPasswordToggle) {
         els.localPasswordToggle.checked = state.localPassword;
+      }
+    }
+
+    if (data.session_minutes !== undefined) {
+      state.sessionMinutes = Number(data.session_minutes);
+      if (els.sessionSelect) {
+        const valeur = String(state.sessionMinutes);
+        if (![...els.sessionSelect.options].some((o) => o.value === valeur)) {
+          els.sessionSelect.add(new Option(`${state.sessionMinutes} minutes`, valeur));
+        }
+        els.sessionSelect.value = valeur;
       }
     }
 
@@ -2177,6 +2200,30 @@
           );
         } catch (error) {
           els.localPasswordToggle.checked = !voulu;
+          showToast(error.message, "error", 6000);
+        }
+      });
+    }
+
+    if (els.sessionSelect) {
+      els.sessionSelect.addEventListener("change", async () => {
+        const voulu = Number(els.sessionSelect.value);
+        const avant = state.sessionMinutes;
+        try {
+          const data = await api("/api/config/session", {
+            method: "POST",
+            body: { minutes: voulu },
+          });
+          state.sessionMinutes = Number(data.session_minutes);
+          els.sessionSelect.value = String(state.sessionMinutes);
+          showToast(
+            `Session valable ${formaterDuree(state.sessionMinutes)} sans activité`,
+            "info",
+            5000
+          );
+        } catch (error) {
+          state.sessionMinutes = avant;
+          if (avant) els.sessionSelect.value = String(avant);
           showToast(error.message, "error", 6000);
         }
       });

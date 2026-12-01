@@ -312,11 +312,17 @@ l'ancien mot de passe unique n'est plus stocke nulle part.
 |---|---|
 | Mots de passe | `scrypt` n=65536 (67 Mo par essai, ~0,5 s), sel aleatoire par compte, rehachage automatique des anciennes empreintes a la premiere connexion |
 | Tentatives | 10 echecs en 5 min par adresse IP -> **429** pendant 15 min (`Retry-After`), journal `.state/securite.log` ; un succes remet le compteur a zero |
-| Sessions | cookie `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS ; 12 h d'inactivite ou 7 jours maximum |
+| Sessions | cookie `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS ; duree d'inactivite reglable (**30 min a 7 jours**, 12 h par defaut) et 7 jours maximum absolu |
 | CSRF | jeton exige sur toutes les ecritures (`POST/PUT/PATCH/DELETE`) |
 | Roles | `owner` / `lecteur` ; 17 routes destructrices ou de configuration reservees au proprietaire |
 | Fuites | aucun mot de passe en clair, aucun identifiant journalise, fichiers sensibles hors git |
 | Fichiers | `securiser-fichiers.bat` restreint la lecture de `web_users.json`, `web_config.json` et `.state/` au compte Windows courant |
+
+La duree avant de redemander le mot de passe se regle dans la barre laterale
+(« Redemander le mot de passe apres » : 30 min, 1 h, 4 h, 12 h, 24 h, 7 jours).
+Attention : un navigateur qui memorise les identifiants Basic peut se reconnecter
+seul ; pour une vraie deconnexion, utilise « Couper » dans la console ou change
+le mot de passe.
 
 L'acces depuis le PC lui-meme n'est jamais limite : on ne peut pas s'enfermer
 dehors en se trompant de mot de passe.

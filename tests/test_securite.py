@@ -177,3 +177,75 @@ def test_acces_local_non_limite(tmp_path, library_dir):
     application.config.update(TESTING=True)
     client = application.test_client()
     assert client.get("/").status_code == 200
+
+
+# ── duree de session reglable ─────────────────────────────────────────────
+
+
+def test_duree_de_session_par_defaut():
+    from webui.config import WebConfig
+
+    assert WebConfig().session_minutes == 720  # 12 h
+
+
+def test_duree_de_session_bornee():
+    from webui.config import WebConfig
+
+    config = WebConfig()
+    config.session_minutes = 1
+    assert config.session_minutes == 15  # jamais moins
+    config.session_minutes = 999999
+    assert config.session_minutes == 7 * 24 * 60  # jamais plus de 7 jours
+
+
+def test_duree_de_session_survit_a_un_rechargement(tmp_path):
+    from webui.config import WebConfig
+
+    chemin = tmp_path / "web_config.json"
+    config = WebConfig(chemin)
+    config.session_minutes = 60
+    config.save()
+    assert WebConfig(chemin).session_minutes == 60
+
+
+def test_reglage_reserve_au_proprietaire(app_securite, tmp_path):
+    from webui.users import Comptes
+
+    registre = Comptes(tmp_path / "web_users.json")
+    registre.ajouter("lecteur", "motdepasse-lecteur-123", "lecteur")
+    client = app_securite.test_client()
+    entete = _entete("lecteur", "motdepasse-lecteur-123")
+    page = client.get("/", headers=entete)
+    jeton = next(
+        (c for c in client.cookie_jar if c.name == "csrf_token"), None
+    ) if hasattr(client, "cookie_jar") else None
+    reponse = client.post(
+        "/api/config/session",
+        json={"minutes": 30},
+        headers={**entete, "X-CSRF-Token": jeton.value if jeton else "x"},
+    )
+    assert reponse.status_code in (403, 401), reponse.status_code
+    assert page.status_code == 200
+
+
+def test_duree_envoyee_au_client(app_securite):
+    client = app_securite.test_client()
+    entete = _entete("imagefinder", "motdepasse-imagefinder")
+    assert client.get("/", headers=entete).status_code == 200
+    etat = client.get("/api/state", headers=entete).get_json()
+    assert etat["session_minutes"] == 720
+
+
+def test_une_session_trop_vieille_expire(tmp_path):
+    import time
+
+    from webui.sessions import Sessions
+
+    registre = Sessions(tmp_path / "sessions.json", duree_inactivite=30 * 60)
+    jeton = registre.ouvrir("imagefinder", "41.2.3.4", "Firefox")
+    assert registre.lister()
+    donnees = registre._charger()
+    donnees["sessions"][0]["last_seen"] = time.time() - 31 * 60
+    registre._enregistrer(donnees)
+    assert registre.lister() == []
+    assert registre.toucher(jeton) is None  # jeton refuse

@@ -40,8 +40,15 @@ def empreinte(compte: str, ip: str, navigateur: str) -> str:
 class Sessions:
     """Registre persistant des sessions et des blocages."""
 
-    def __init__(self, chemin: str | Path) -> None:
+    def __init__(
+        self,
+        chemin: str | Path,
+        duree_inactivite: float = DUREE_INACTIVITE,
+        duree_absolue: float = DUREE_ABSOLUE,
+    ) -> None:
         self.chemin = Path(chemin).expanduser()
+        self.duree_inactivite = float(duree_inactivite)
+        self.duree_absolue = float(duree_absolue)
         self._verrou = threading.RLock()
         self._cache: dict | None = None
         self._signature: tuple[float, int] | None = None
@@ -99,8 +106,8 @@ class Sessions:
         donnees["sessions"] = [
             session
             for session in donnees.get("sessions", [])
-            if maintenant - float(session.get("last_seen", 0)) < DUREE_INACTIVITE
-            and maintenant - float(session.get("created", 0)) < DUREE_ABSOLUE
+            if maintenant - float(session.get("last_seen", 0)) < self.duree_inactivite
+            and maintenant - float(session.get("created", 0)) < self.duree_absolue
             and not session.get("closed")
         ][:MAX_SESSIONS]
         donnees["blocks"] = [
@@ -197,9 +204,16 @@ class Sessions:
     def toucher(self, identifiant: str) -> dict | None:
         """Met a jour l'activite ; renvoie la session ou None si invalide."""
         donnees = self._charger()
+        maintenant = time.time()
         for session in donnees.get("sessions", []):
             if session.get("id") == identifiant:
-                session["last_seen"] = time.time()
+                # une session perimee ne doit plus jamais authentifier, meme si
+                # son enregistrement traine encore dans le fichier
+                if maintenant - float(session.get("last_seen", 0)) >= self.duree_inactivite:
+                    return None
+                if maintenant - float(session.get("created", 0)) >= self.duree_absolue:
+                    return None
+                session["last_seen"] = maintenant
                 session["requests"] = int(session.get("requests", 0)) + 1
                 self._enregistrer(donnees)
                 return session
@@ -235,8 +249,8 @@ class Sessions:
         actives = [
             session
             for session in self._charger().get("sessions", [])
-            if maintenant - float(session.get("last_seen", 0)) < DUREE_INACTIVITE
-            and maintenant - float(session.get("created", 0)) < DUREE_ABSOLUE
+            if maintenant - float(session.get("last_seen", 0)) < self.duree_inactivite
+            and maintenant - float(session.get("created", 0)) < self.duree_absolue
         ]
         actives.sort(key=lambda s: float(s.get("last_seen", 0)), reverse=True)
         return [

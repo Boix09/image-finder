@@ -137,6 +137,22 @@
               <span class="toggle-label">Mot de passe demandé sur ce PC</span>
             </label>
           </div>
+          <div class="field collapsible" id="sessionField">
+            <label class="field-label" for="sessionSelect" title="Duree sans activite avant de redemander le mot de passe.">
+              Redemander le mot de passe après
+            </label>
+            <div class="select-wrap">
+              <select id="sessionSelect">
+                <option value="30">30 minutes sans activité</option>
+                <option value="60">1 heure</option>
+                <option value="240">4 heures</option>
+                <option value="720">12 heures</option>
+                <option value="1440">24 heures</option>
+                <option value="10080">7 jours</option>
+              </select>
+              <svg class="icon select-chevron"><use href="#icon-chevron-down"/></svg>
+            </div>
+          </div>
           <div class="field collapsible" id="unsplashKeyField">
             <button class="field-toggle" id="unsplashKeyToggle" type="button" aria-expanded="false">
               <svg class="icon"><use href="#icon-chevron-down"/></svg>
