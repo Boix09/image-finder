@@ -289,6 +289,21 @@ proposee est connue du backend, chaque bouton de dossier a un gestionnaire, et
 le javascript compile (`node --check`). C'est ce qui attrape les bugs qui ne se
 voient qu'au navigateur.
 
+## Console (petite fenetre de controle)
+
+`demarrer-console.bat` ouvre une fenetre Windows qui pilote tout : demarrage et
+arret de l'interface, demarrage et arret du tunnel Cloudflare, adresses, mot de
+passe de la session, et journal des deux processus. Elle se reduit dans la barre
+des taches. Elle detecte aussi une instance deja lancee ailleurs (ancien `.bat`).
+
+```bat
+pythonw console.py               REM fenetre seule, sans console noire
+pythonw console.py --no-autostart REM ouvrir sans rien demarrer
+```
+
+Cote code : `console.py` (interface Tkinter) et `console_controller.py` (gestion
+des processus, testable sans fenetre).
+
 ## Depuis un telephone
 
 Voir **`ACCES_TELEPHONE.md`** : meme Wi-Fi (`start-telephone.bat`), Tailscale

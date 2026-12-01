@@ -18,8 +18,15 @@ le PC (`%USERPROFILE%\.cloudflared\`).
 
 ```bat
 cd /d D:\easyshopeht\image_finder
-demarrer-tunnel-fixe.bat
+demarrer-console.bat
 ```
+
+La **console** (petite fenetre Windows, reductible dans la barre des taches)
+demarre l'interface et le tunnel, affiche l'adresse fixe, le mot de passe de la
+session et le journal. Boutons Demarrer / Arreter pour chaque partie, plus un
+« Tunnel jetable » pour une adresse temporaire.
+
+Variante sans fenetre : `demarrer-tunnel-fixe.bat`.
 
 Sur le téléphone : ouvrir **https://images.letserver.dpdns.org**, saisir
 `imagefinder` et le mot de passe affiché par le script.
