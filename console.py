@@ -1,10 +1,12 @@
-"""Console Image Finder : petite fenetre Windows qui pilote tout.
+"""Console Image Finder : fenetre unique de pilotage (Tkinter, sans dependance).
 
-Lancement : pythonw console.py   (ou demarrer-console.bat, sans fenetre noire)
+Onglets :
+  - Controle : interface web, tunnel Cloudflare, mot de passe de la session ;
+  - Comptes : creation des comptes, changement de mot de passe, connexions
+    actives et coupure d'acces ;
+  - Journal : sortie des deux processus.
 
-- demarre / arrete l'interface web et le tunnel Cloudflare ;
-- affiche les adresses et le journal des deux processus ;
-- se reduit dans la barre des taches comme n'importe quelle fenetre.
+Lancement : pythonw console.py   (ou demarrer-console.bat)
 """
 
 from __future__ import annotations
@@ -25,27 +27,37 @@ from console_controller import (  # noqa: E402
     Controleur,
     mot_de_passe_depuis_environnement,
 )
+from webui.sessions import Sessions  # noqa: E402
 from webui.users import ROLES, Comptes  # noqa: E402
 
-FICHIER_COMPTES = HERE / "web_users.json"
-
 VERSION = (HERE / "VERSION").read_text(encoding="utf-8").strip()
+FICHIER_COMPTES = HERE / "web_users.json"
+FICHIER_SESSIONS = HERE / ".state" / "sessions.json"
+
 VERT = "#1a7f37"
 ROUGE = "#b42318"
 GRIS = "#6b7280"
 
 
+def duree(secondes: int) -> str:
+    if secondes < 60:
+        return f"{secondes} s"
+    if secondes < 3600:
+        return f"{secondes // 60} min"
+    return f"{secondes // 3600} h"
+
+
 class Console(tk.Tk):
     def __init__(self, port: int, mot_de_passe: str, autostart: bool) -> None:
         super().__init__()
-        self.titre = f"Image Finder {VERSION}"
-        self.title(self.titre)
-        self.geometry("660x780")
-        self.minsize(600, 640)
+        self.title(f"Image Finder {VERSION}")
+        self.geometry("760x720")
+        self.minsize(680, 600)
         self.configure(bg="#f5f6f8")
 
         self.controleur = Controleur(port=port, mot_de_passe=mot_de_passe)
         self.comptes = Comptes(FICHIER_COMPTES)
+        self.sessions = Sessions(FICHIER_SESSIONS)
         self._derniere_action = "Prêt."
 
         self._construire()
@@ -54,7 +66,7 @@ class Console(tk.Tk):
             self._demarrer_tout()
         self.after(600, self._rafraichir)
 
-    # ── construction de l'interface ───────────────────────────────────
+    # ── structure ─────────────────────────────────────────────────────
     def _construire(self) -> None:
         style = ttk.Style(self)
         try:
@@ -62,28 +74,44 @@ class Console(tk.Tk):
         except tk.TclError:
             pass
         style.configure("Titre.TLabel", font=("Segoe UI", 15, "bold"))
-        style.configure("Section.TLabel", font=("Segoe UI", 10, "bold"))
         style.configure("Valeur.TLabel", font=("Segoe UI", 9))
+        style.configure("Info.TLabel", foreground=GRIS)
+        style.configure("Treeview", rowheight=22)
 
-        cadre = ttk.Frame(self, padding=14)
+        cadre = ttk.Frame(self, padding=12)
         cadre.pack(fill="both", expand=True)
 
         entete = ttk.Frame(cadre)
-        entete.pack(fill="x")
+        entete.pack(fill="x", pady=(0, 8))
         ttk.Label(entete, text="Image Finder", style="Titre.TLabel").pack(side="left")
-        ttk.Label(entete, text=f"v{VERSION}", foreground=GRIS).pack(side="left", padx=8)
+        ttk.Label(entete, text=f"v{VERSION}", style="Info.TLabel").pack(
+            side="left", padx=8
+        )
+        self.etiquette_user = ttk.Label(entete, text="", style="Info.TLabel")
+        self.etiquette_user.pack(side="right")
 
-        self._bloc_interface(cadre)
-        self._bloc_tunnel(cadre)
-        self._bloc_comptes(cadre)
-        self._bloc_journal(cadre)
+        self.onglets = ttk.Notebook(cadre)
+        self.onglets.pack(fill="both", expand=True)
+        onglet_controle = ttk.Frame(self.onglets, padding=10)
+        onglet_comptes = ttk.Frame(self.onglets, padding=10)
+        onglet_journal = ttk.Frame(self.onglets, padding=10)
+        self.onglets.add(onglet_controle, text="Contrôle")
+        self.onglets.add(onglet_comptes, text="Comptes et connexions")
+        self.onglets.add(onglet_journal, text="Journal")
 
-        self.statut = ttk.Label(cadre, text=self._derniere_action, foreground=GRIS)
+        self._bloc_interface(onglet_controle)
+        self._bloc_tunnel(onglet_controle)
+        self._bloc_comptes(onglet_comptes)
+        self._bloc_connexions(onglet_comptes)
+        self._bloc_journal(onglet_journal)
+
+        self.statut = ttk.Label(cadre, text=self._derniere_action, style="Info.TLabel")
         self.statut.pack(fill="x", pady=(8, 0))
 
+    # ── onglet controle ───────────────────────────────────────────────
     def _bloc_interface(self, parent: ttk.Frame) -> None:
         bloc = ttk.LabelFrame(parent, text=" Interface web ", padding=10)
-        bloc.pack(fill="x", pady=(12, 8))
+        bloc.pack(fill="x", pady=(0, 10))
 
         ligne = ttk.Frame(bloc)
         ligne.pack(fill="x")
@@ -97,95 +125,73 @@ class Console(tk.Tk):
         boutons = ttk.Frame(bloc)
         boutons.pack(fill="x", pady=(8, 0))
         ttk.Button(
-            boutons, text="Démarrer", command=lambda: self._agir(
-                self.controleur.demarrer_interface
-            )
+            boutons,
+            text="Démarrer",
+            command=lambda: self._agir(self.controleur.demarrer_interface),
         ).pack(side="left")
         ttk.Button(
-            boutons, text="Arrêter", command=lambda: self._agir(
-                self.controleur.arreter_interface
-            )
+            boutons,
+            text="Arrêter",
+            command=lambda: self._agir(self.controleur.arreter_interface),
         ).pack(side="left", padx=6)
+        ttk.Button(boutons, text="Ouvrir dans le navigateur", command=self._ouvrir).pack(
+            side="left"
+        )
+
+        self.mot_de_passe = ttk.Label(bloc, text="", style="Valeur.TLabel")
+        self.mot_de_passe.pack(fill="x", pady=(8, 0))
         ttk.Button(
-            boutons, text="Ouvrir dans le navigateur", command=self._ouvrir
-        ).pack(side="left")
-
-        self.mot_de_passe = ttk.Label(
-            bloc,
-            text="mot de passe : " + self._texte_mot_de_passe(),
-            style="Valeur.TLabel",
-            foreground=GRIS,
-        )
-        self.mot_de_passe.pack(fill="x", pady=(6, 0))
-        self.bouton_copier_mdp = ttk.Button(
             bloc, text="Copier le mot de passe", command=self._copier_mot_de_passe
-        )
-        self.bouton_copier_mdp.pack(anchor="w", pady=(4, 0))
-
-    def _texte_mot_de_passe(self) -> str:
-        valeur = self.controleur.mot_de_passe_affiche()
-        if valeur:
-            note = "" if self.controleur.interface.vivant else "  (instance en cours)"
-            return valeur + note
-        return "inconnu (instance lancée ailleurs)"
+        ).pack(anchor="w", pady=(4, 0))
 
     def _bloc_tunnel(self, parent: ttk.Frame) -> None:
         bloc = ttk.LabelFrame(parent, text=" Cloudflare ", padding=10)
-        bloc.pack(fill="x", pady=(0, 8))
+        bloc.pack(fill="x")
 
         ligne = ttk.Frame(bloc)
         ligne.pack(fill="x")
         self.etat_tunnel = ttk.Label(ligne, text="● arrêté", foreground=ROUGE)
         self.etat_tunnel.pack(side="left")
-        self.adresse_publique = ttk.Label(
-            ligne,
-            text=self.controleur.url_publique or "aucune adresse",
-            style="Valeur.TLabel",
-        )
+        self.adresse_publique = ttk.Label(ligne, text="", style="Valeur.TLabel")
         self.adresse_publique.pack(side="left", padx=10)
 
         boutons = ttk.Frame(bloc)
         boutons.pack(fill="x", pady=(8, 0))
         ttk.Button(
-            boutons, text="Démarrer", command=lambda: self._agir(
-                self.controleur.demarrer_tunnel
-            )
+            boutons,
+            text="Démarrer",
+            command=lambda: self._agir(self.controleur.demarrer_tunnel),
         ).pack(side="left")
         ttk.Button(
-            boutons, text="Arrêter", command=lambda: self._agir(
-                self.controleur.arreter_tunnel
-            )
+            boutons,
+            text="Arrêter",
+            command=lambda: self._agir(self.controleur.arreter_tunnel),
         ).pack(side="left", padx=6)
         ttk.Button(boutons, text="Copier l'adresse", command=self._copier_adresse).pack(
             side="left"
         )
-        ttk.Button(
-            boutons, text="Tunnel jetable", command=self._tunnel_jetable
-        ).pack(side="left", padx=6)
-
-        self.hostname = ttk.Label(
-            bloc,
-            text=(
-                f"sous-domaine : {self.controleur.hostname}"
-                if self.controleur.hostname
-                else "aucun tunnel nommé configuré"
-            ),
-            style="Valeur.TLabel",
-            foreground=GRIS,
+        ttk.Button(boutons, text="Tunnel jetable", command=self._tunnel_jetable).pack(
+            side="left", padx=6
         )
-        self.hostname.pack(fill="x", pady=(6, 0))
 
+        self.info_tunnel = ttk.Label(bloc, text="", style="Info.TLabel")
+        self.info_tunnel.pack(fill="x", pady=(8, 0))
+
+    # ── onglet comptes ────────────────────────────────────────────────
     def _bloc_comptes(self, parent: ttk.Frame) -> None:
         bloc = ttk.LabelFrame(parent, text=" Comptes ", padding=10)
-        bloc.pack(fill="x", pady=(0, 8))
+        bloc.pack(fill="x", pady=(0, 10))
 
         self.tableau_comptes = ttk.Treeview(
-            bloc, columns=("compte", "role"), show="headings", height=4
+            bloc, columns=("compte", "role", "cree"), show="headings", height=4
         )
-        self.tableau_comptes.heading("compte", text="Compte")
-        self.tableau_comptes.heading("role", text="Accès")
-        self.tableau_comptes.column("compte", width=220, anchor="w")
-        self.tableau_comptes.column("role", width=120, anchor="w")
+        for colonne, titre, largeur in (
+            ("compte", "Compte", 180),
+            ("role", "Accès", 110),
+            ("cree", "Créé le", 150),
+        ):
+            self.tableau_comptes.heading(colonne, text=titre)
+            self.tableau_comptes.column(colonne, width=largeur, anchor="w")
         self.tableau_comptes.pack(fill="x")
         self.tableau_comptes.bind("<<TreeviewSelect>>", lambda _e: self._maj_boutons())
 
@@ -198,75 +204,80 @@ class Console(tk.Tk):
             boutons, text="Changer le mot de passe", command=self._changer_mdp
         )
         self.bouton_mdp.pack(side="left", padx=6)
+        self.bouton_role = ttk.Button(
+            boutons, text="Changer l'accès", command=self._changer_role
+        )
+        self.bouton_role.pack(side="left")
         self.bouton_suppr = ttk.Button(
             boutons, text="Supprimer", command=self._supprimer_compte
         )
-        self.bouton_suppr.pack(side="left")
-        self.info_comptes = ttk.Label(
+        self.bouton_suppr.pack(side="left", padx=6)
+
+        ttk.Label(
             bloc,
-            text=f"fichier : {FICHIER_COMPTES.name} (mots de passe hachés)",
-            style="Valeur.TLabel",
-            foreground=GRIS,
-        )
-        self.info_comptes.pack(fill="x", pady=(6, 0))
+            text=f"{FICHIER_COMPTES.name} — mots de passe hachés (scrypt)",
+            style="Info.TLabel",
+        ).pack(fill="x", pady=(6, 0))
         self._recharger_comptes()
 
-    def _recharger_comptes(self) -> None:
-        self.tableau_comptes.delete(*self.tableau_comptes.get_children())
-        for entree in self.comptes.lister():
-            self.tableau_comptes.insert(
-                "", "end", values=(entree["name"], entree["role"])
-            )
-        self._maj_boutons()
-
-    def _maj_boutons(self) -> None:
-        selection = bool(self.tableau_comptes.selection())
-        etat = "normal" if selection else "disabled"
-        self.bouton_mdp.configure(state=etat)
-        self.bouton_suppr.configure(state=etat)
-
-    def _compte_selectionne(self) -> str:
-        selection = self.tableau_comptes.selection()
-        if not selection:
-            return ""
-        return str(self.tableau_comptes.item(selection[0], "values")[0])
-
-    def _ajouter_compte(self) -> None:
-        DialogueCompte(self, mode="ajout", apres=self._recharger_comptes)
-
-    def _changer_mdp(self) -> None:
-        nom = self._compte_selectionne()
-        if nom:
-            DialogueCompte(self, mode="mot_de_passe", nom=nom, apres=self._recharger_comptes)
-
-    def _supprimer_compte(self) -> None:
-        nom = self._compte_selectionne()
-        if not nom:
-            return
-        if not messagebox.askyesno(
-            "Supprimer le compte", f"Supprimer définitivement le compte « {nom} » ?"
-        ):
-            return
-        try:
-            self.comptes.supprimer(nom)
-        except ValueError as exc:
-            messagebox.showerror("Comptes", str(exc))
-            return
-        self._recharger_comptes()
-        self.statut.configure(text=f"Compte supprimé : {nom}")
-
-    def _bloc_journal(self, parent: ttk.Frame) -> None:
-        bloc = ttk.LabelFrame(parent, text=" Journal ", padding=8)
+    def _bloc_connexions(self, parent: ttk.Frame) -> None:
+        bloc = ttk.LabelFrame(parent, text=" Connexions actives ", padding=10)
         bloc.pack(fill="both", expand=True)
 
-        self.onglets = ttk.Notebook(bloc)
-        self.onglets.pack(fill="both", expand=True)
+        self.tableau_connexions = ttk.Treeview(
+            bloc,
+            columns=("compte", "adresse", "navigateur", "activite", "requetes"),
+            show="headings",
+            height=6,
+        )
+        for colonne, titre, largeur in (
+            ("compte", "Compte", 130),
+            ("adresse", "Adresse", 140),
+            ("navigateur", "Navigateur", 190),
+            ("activite", "Dernière activité", 130),
+            ("requetes", "Requêtes", 80),
+        ):
+            self.tableau_connexions.heading(colonne, text=titre)
+            self.tableau_connexions.column(colonne, width=largeur, anchor="w")
+        self.tableau_connexions.pack(fill="both", expand=True)
+        self.tableau_connexions.bind(
+            "<<TreeviewSelect>>", lambda _e: self._maj_boutons()
+        )
+
+        boutons = ttk.Frame(bloc)
+        boutons.pack(fill="x", pady=(8, 0))
+        ttk.Button(boutons, text="Couper cette connexion", command=self._couper).pack(
+            side="left"
+        )
+        ttk.Button(boutons, text="Débloquer", command=self._debloquer).pack(
+            side="left", padx=6
+        )
+        ttk.Button(
+            boutons, text="Tout déconnecter", command=self._tout_deconnecter
+        ).pack(side="left")
+
+        self.liste_blocages = ttk.Treeview(
+            bloc, columns=("compte", "adresse"), show="headings", height=2
+        )
+        self.liste_blocages.heading("compte", text="Accès coupés")
+        self.liste_blocages.heading("adresse", text="Adresse")
+        self.liste_blocages.column("compte", width=180)
+        self.liste_blocages.column("adresse", width=200)
+        self.liste_blocages.pack(fill="x", pady=(10, 0))
+
+        self.info_connexions = ttk.Label(bloc, text="", style="Info.TLabel")
+        self.info_connexions.pack(fill="x", pady=(6, 0))
+
+    # ── onglet journal ────────────────────────────────────────────────
+    def _bloc_journal(self, parent: ttk.Frame) -> None:
+        onglets = ttk.Notebook(parent)
+        onglets.pack(fill="both", expand=True)
         self.zones: dict[str, tk.Text] = {}
         for nom in ("interface", "tunnel"):
-            cadre = ttk.Frame(self.onglets)
+            cadre = ttk.Frame(onglets)
             texte = tk.Text(
                 cadre,
-                height=8,
+                height=10,
                 wrap="none",
                 font=("Consolas", 8),
                 background="#101216",
@@ -278,7 +289,7 @@ class Console(tk.Tk):
             texte.pack(side="left", fill="both", expand=True)
             barre.pack(side="right", fill="y")
             texte.configure(state="disabled")
-            self.onglets.add(cadre, text=nom.capitalize())
+            onglets.add(cadre, text=nom.capitalize())
             self.zones[nom] = texte
 
     # ── actions ───────────────────────────────────────────────────────
@@ -314,6 +325,168 @@ class Console(tk.Tk):
     def _copier_mot_de_passe(self) -> None:
         self._copier(self.controleur.mot_de_passe_affiche())
 
+    def _texte_mot_de_passe(self) -> str:
+        valeur = self.controleur.mot_de_passe_affiche()
+        if valeur:
+            note = "" if self.controleur.interface.vivant else "  (instance en cours)"
+            return valeur + note
+        return "inconnu (instance lancée ailleurs)"
+
+    # ── comptes ───────────────────────────────────────────────────────
+    def _recharger_comptes(self) -> None:
+        self.tableau_comptes.delete(*self.tableau_comptes.get_children())
+        for entree in self.comptes.lister():
+            cree = (entree.get("created") or "")[:10]
+            self.tableau_comptes.insert(
+                "", "end", values=(entree["name"], entree["role"], cree)
+            )
+        self._maj_boutons()
+
+    def _compte_selectionne(self) -> str:
+        selection = self.tableau_comptes.selection()
+        if not selection:
+            return ""
+        return str(self.tableau_comptes.item(selection[0], "values")[0])
+
+    def _maj_boutons(self) -> None:
+        etat = "normal" if self._compte_selectionne() else "disabled"
+        for bouton in (self.bouton_mdp, self.bouton_role, self.bouton_suppr):
+            bouton.configure(state=etat)
+
+    def _ajouter_compte(self) -> None:
+        DialogueCompte(self, mode="ajout", apres=self._recharger_comptes)
+
+    def _changer_mdp(self) -> None:
+        nom = self._compte_selectionne()
+        if nom:
+            DialogueCompte(
+                self, mode="mot_de_passe", nom=nom, apres=self._recharger_comptes
+            )
+
+    def _changer_role(self) -> None:
+        nom = self._compte_selectionne()
+        if not nom:
+            return
+        actuel = self.comptes.role(nom)
+        nouveau = "lecteur" if actuel == "owner" else "owner"
+        try:
+            self.comptes.definir_role(nom, nouveau)
+        except ValueError as exc:
+            messagebox.showerror("Comptes", str(exc))
+            return
+        self._recharger_comptes()
+        self.statut.configure(text=f"{nom} : accès « {nouveau} »")
+
+    def _supprimer_compte(self) -> None:
+        nom = self._compte_selectionne()
+        if not nom:
+            return
+        if not messagebox.askyesno(
+            "Supprimer le compte", f"Supprimer définitivement le compte « {nom} » ?"
+        ):
+            return
+        try:
+            self.comptes.supprimer(nom)
+            self.sessions.fermer_tout(nom)
+        except ValueError as exc:
+            messagebox.showerror("Comptes", str(exc))
+            return
+        self._recharger_comptes()
+        self.statut.configure(text=f"Compte supprimé : {nom}")
+
+    # ── connexions ────────────────────────────────────────────────────
+    def _connexion_selectionnee(self) -> dict:
+        selection = self.tableau_connexions.selection()
+        if not selection:
+            return {}
+        valeurs = self.tableau_connexions.item(selection[0], "values")
+        return {
+            "user": valeurs[0],
+            "ip": valeurs[1],
+            "browser": valeurs[2],
+            "id": self.tableau_connexions.item(selection[0], "tags")[0]
+            if self.tableau_connexions.item(selection[0], "tags")
+            else "",
+        }
+
+    def _couper(self) -> None:
+        connexion = self._connexion_selectionnee()
+        if not connexion:
+            messagebox.showinfo("Connexions", "Sélectionne d'abord une ligne.")
+            return
+        if not messagebox.askyesno(
+            "Couper l'accès",
+            f"Couper « {connexion['user']} » depuis {connexion['ip']} ?\n\n"
+            "La personne est déconnectée et ne pourra pas revenir avant que tu "
+            "cliques « Débloquer ».",
+        ):
+            return
+        self.sessions.bloquer(connexion["user"], connexion["ip"], connexion["browser"])
+        self.statut.configure(
+            text=f"Accès coupé : {connexion['user']} ({connexion['ip']})"
+        )
+        self._rafraichir_connexions()
+
+    def _debloquer(self) -> None:
+        selection = self.liste_blocages.selection()
+        if not selection:
+            messagebox.showinfo("Connexions", "Sélectionne un accès coupé dans la liste.")
+            return
+        valeurs = self.liste_blocages.item(selection[0], "values")
+        self.sessions.debloquer(str(valeurs[0]), str(valeurs[2]), str(valeurs[3]))
+        self.statut.configure(text=f"Accès rétabli : {valeurs[0]}")
+        self._rafraichir_connexions()
+
+    def _tout_deconnecter(self) -> None:
+        if not messagebox.askyesno(
+            "Tout déconnecter", "Fermer toutes les sessions en cours ?"
+        ):
+            return
+        nombre = self.sessions.fermer_tout()
+        self.statut.configure(text=f"{nombre} session(s) fermée(s)")
+        self._rafraichir_connexions()
+
+    def _rafraichir_connexions(self) -> None:
+        selection = self.tableau_connexions.selection()
+        self.tableau_connexions.delete(*self.tableau_connexions.get_children())
+        for session in self.sessions.lister():
+            self.tableau_connexions.insert(
+                "",
+                "end",
+                values=(
+                    session["user"],
+                    session["ip"],
+                    session["browser"][:38],
+                    f"il y a {duree(session['idle'])}",
+                    session["requests"],
+                ),
+                tags=(session["id"],),
+            )
+        self.liste_blocages.delete(*self.liste_blocages.get_children())
+        for blocage in self.sessions.lister_blocages():
+            self.liste_blocages.insert(
+                "",
+                "end",
+                values=(
+                    blocage.get("account", ""),
+                    blocage.get("ip", ""),
+                    blocage.get("ip", ""),
+                    blocage.get("browser", ""),
+                ),
+            )
+        actives = len(self.sessions.lister())
+        coupes = len(self.sessions.lister_blocages())
+        self.info_connexions.configure(
+            text=f"{actives} connexion(s) active(s) · {coupes} accès coupé(s)"
+        )
+        if selection:
+            for element in self.tableau_connexions.get_children():
+                if self.tableau_connexions.item(element, "tags") == (
+                    self.tableau_connexions.item(selection[0], "tags")[0],
+                ):
+                    self.tableau_connexions.selection_set(element)
+                    break
+
     # ── rafraichissement ──────────────────────────────────────────────
     def _rafraichir(self) -> None:
         etat = self.controleur.etat()
@@ -322,25 +495,34 @@ class Console(tk.Tk):
             text="● en marche" if etat["interface_active"] else "● arrêtée",
             foreground=VERT if etat["interface_active"] else ROUGE,
         )
-        if etat["interface_externe"]:
-            self.adresse_locale.configure(
-                text=f"{etat['url_locale']}  (instance lancée ailleurs)"
-            )
-        self.etat_tunnel.configure(
-            text="● connecté" if etat["tunnel_actif"] else
-            ("● démarrage…" if etat["tunnel_lance"] else "● arrêté"),
-            foreground=VERT if etat["tunnel_actif"] else
-            (GRIS if etat["tunnel_lance"] else ROUGE),
+        self.adresse_locale.configure(
+            text=etat["url_locale"]
+            + ("  (instance lancée ailleurs)" if etat["interface_externe"] else "")
         )
-        self.adresse_publique.configure(
-            text=etat["url_publique"] or "aucune adresse"
+        self.etat_tunnel.configure(
+            text="● connecté"
+            if etat["tunnel_actif"]
+            else ("● démarrage…" if etat["tunnel_lance"] else "● arrêté"),
+            foreground=VERT
+            if etat["tunnel_actif"]
+            else (GRIS if etat["tunnel_lance"] else ROUGE),
+        )
+        self.adresse_publique.configure(text=etat["url_publique"] or "aucune adresse")
+        self.info_tunnel.configure(
+            text=(
+                f"sous-domaine : {etat['hostname']}"
+                if etat["hostname"]
+                else "aucun tunnel nommé configuré"
+            )
+            + ("" if etat["tunnel_disponible"] else " · cloudflared introuvable")
         )
         self.mot_de_passe.configure(
             text="mot de passe : " + self._texte_mot_de_passe()
         )
+        self._rafraichir_connexions()
         self._ecrire("interface", etat["journal_interface"])
         self._ecrire("tunnel", etat["journal_tunnel"])
-        self.after(1200, self._rafraichir)
+        self.after(1500, self._rafraichir)
 
     def _ecrire(self, nom: str, contenu: str) -> None:
         zone = self.zones[nom]
@@ -354,8 +536,7 @@ class Console(tk.Tk):
     def _fermer(self) -> None:
         actif = self.controleur.interface.vivant or self.controleur.tunnel.vivant
         if actif and not messagebox.askokcancel(
-            "Image Finder",
-            "Arrêter l'interface et le tunnel avant de fermer ?",
+            "Image Finder", "Arrêter l'interface et le tunnel avant de fermer ?"
         ):
             return
         self.controleur.tout_arreter()
@@ -363,7 +544,7 @@ class Console(tk.Tk):
 
 
 class DialogueCompte(tk.Toplevel):
-    """Petit formulaire : nouveau compte ou nouveau mot de passe."""
+    """Formulaire : nouveau compte ou nouveau mot de passe."""
 
     def __init__(self, parent: "Console", mode: str, nom: str = "", apres=None) -> None:
         super().__init__(parent)
@@ -379,7 +560,7 @@ class DialogueCompte(tk.Toplevel):
         cadre.pack(fill="both", expand=True)
 
         ttk.Label(cadre, text="Compte").grid(row=0, column=0, sticky="w", pady=4)
-        self.champ_nom = ttk.Entry(cadre, width=28)
+        self.champ_nom = ttk.Entry(cadre, width=30)
         self.champ_nom.grid(row=0, column=1, pady=4)
         if mode == "ajout":
             self.champ_nom.focus_set()
@@ -388,17 +569,17 @@ class DialogueCompte(tk.Toplevel):
             self.champ_nom.configure(state="disabled")
 
         ttk.Label(cadre, text="Mot de passe").grid(row=1, column=0, sticky="w", pady=4)
-        self.champ_mdp = ttk.Entry(cadre, width=28, show="*")
+        self.champ_mdp = ttk.Entry(cadre, width=30, show="*")
         self.champ_mdp.grid(row=1, column=1, pady=4)
         if mode != "ajout":
             self.champ_mdp.focus_set()
 
         ttk.Label(cadre, text="Confirmer").grid(row=2, column=0, sticky="w", pady=4)
-        self.champ_conf = ttk.Entry(cadre, width=28, show="*")
+        self.champ_conf = ttk.Entry(cadre, width=30, show="*")
         self.champ_conf.grid(row=2, column=1, pady=4)
 
         self.champ_role = ttk.Combobox(
-            cadre, values=list(ROLES), state="readonly", width=26
+            cadre, values=list(ROLES), state="readonly", width=28
         )
         if mode == "ajout":
             self.champ_role.set("lecteur")
@@ -408,10 +589,10 @@ class DialogueCompte(tk.Toplevel):
         ttk.Label(
             cadre,
             text=(
-                "8 caractères minimum. Le mot de passe est haché : il "
-                "n'est jamais écrit en clair sur le disque."
+                "8 caractères minimum. Le mot de passe est haché : il n'est "
+                "jamais écrit en clair sur le disque."
             ),
-            foreground=GRIS,
+            style="Info.TLabel",
             justify="left",
         ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
@@ -426,15 +607,20 @@ class DialogueCompte(tk.Toplevel):
 
     def _valider(self) -> None:
         nom = self.champ_nom.get().strip()
-        mdp = self.champ_mdp.get()
-        if mdp != self.champ_conf.get():
-            messagebox.showerror("Comptes", "Les deux mots de passe ne sont pas identiques.")
+        mot_de_passe = self.champ_mdp.get()
+        if mot_de_passe != self.champ_conf.get():
+            messagebox.showerror(
+                "Comptes", "Les deux mots de passe ne sont pas identiques."
+            )
             return
         try:
             if self.mode == "ajout":
-                self.parent.comptes.ajouter(nom, mdp, self.champ_role.get() or "lecteur")
+                self.parent.comptes.ajouter(
+                    nom, mot_de_passe, self.champ_role.get() or "lecteur"
+                )
             else:
-                self.parent.comptes.definir_mot_de_passe(nom, mdp)
+                self.parent.comptes.definir_mot_de_passe(nom, mot_de_passe)
+                self.parent.sessions.fermer_tout(nom)
         except ValueError as exc:
             messagebox.showerror("Comptes", str(exc))
             return

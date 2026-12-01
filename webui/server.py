@@ -21,6 +21,7 @@ from flask import (
     Flask,
     Response,
     after_this_request,
+    g,
     jsonify,
     render_template,
     request,
@@ -42,6 +43,7 @@ from imagefinder.textutil import clean_query, parse_query, split_folder
 from .config import WebConfig
 from .jobs import JobConflict, JobManager
 from .library import Library, LibraryError
+from .sessions import Sessions
 from .users import Comptes
 from .thumbs import MAX_WIDTH, MIN_WIDTH, Thumbnailer, _cache_dir, cache_report, purge_cache
 
@@ -60,6 +62,7 @@ REMOTE_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 REMOTE_THUMB_SLOTS = threading.BoundedSemaphore(3)
 # Garde-fou : un zip de dossier est prepare en entier sur le disque temporaire.
 ZIP_MAX_BYTES = 900 * 1024 * 1024
+COOKIE_SESSION = "imagefinder_session"
 
 
 def _basic_auth_ok(incoming, expected: str, comptes: "Comptes | None" = None) -> bool:
@@ -129,6 +132,7 @@ def create_app(
     root: str | Path | None = None,
     config_path: str | Path | None = None,
     password: str | None = None,
+    sessions_path: str | Path | None = None,
 ) -> Flask:
     config = WebConfig(config_path, root=root)
     library = Library(config)
@@ -137,6 +141,7 @@ def create_app(
     jobs.load_interrupted()
     # Comptes : fichier a cote de la configuration, relu a chaud.
     comptes = Comptes(config.path.parent / "web_users.json")
+    sessions = Sessions(sessions_path or (TOOL_ROOT / ".state" / "sessions.json"))
     if password and not comptes.a_des_comptes():
         try:
             comptes.assurer("imagefinder", password, "owner")
@@ -202,6 +207,8 @@ def create_app(
             },
             "cache": cache,
             "csrf": csrf_token,
+            "user": utilisateur_courant(),
+            "role": role_courant(),
             "active_job": jobs.active(),
             "password_protected": bool(
                 app.config["IMAGE_FINDER_PASSWORD"] or comptes.a_des_comptes()
@@ -217,6 +224,29 @@ def create_app(
             "unsplash_key_configured": bool(library.config.api_keys.get("unsplash", "")),
         }
 
+    def client_ip() -> str:
+        return (
+            request.headers.get("CF-Connecting-IP")
+            or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            or request.remote_addr
+            or ""
+        )
+
+    def utilisateur_courant() -> str:
+        return getattr(g, "utilisateur", "")
+
+    def role_courant() -> str:
+        return getattr(g, "role", "")
+
+    def exiger_proprietaire() -> None:
+        """Les actions destructrices sont reservees au role proprietaire."""
+        role = role_courant()
+        if role and role != "owner":
+            raise ApiError(
+                "action reservee au proprietaire du compte (acces en lecture seule)",
+                403,
+            )
+
     def json_payload() -> dict:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -230,12 +260,45 @@ def create_app(
 
         expected = app.config["IMAGE_FINDER_PASSWORD"]
         protege = comptes.a_des_comptes() or bool(expected)
-        if protege and not _basic_auth_ok(request, expected, comptes):
-            return Response(
-                "Authentification requise.",
-                status=401,
-                headers={"WWW-Authenticate": 'Basic realm="Image Finder"'},
-            )
+
+        if protege:
+            # 1. session deja ouverte (cookie) : rien a redemander
+            identifiant = request.cookies.get(COOKIE_SESSION, "")
+            if identifiant:
+                session = sessions.toucher(identifiant)
+                if session:
+                    g.utilisateur = session.get("user", "")
+                    g.role = comptes.role(g.utilisateur) if comptes.a_des_comptes() else "owner"
+                    g.session_id = identifiant
+                    return _csrf()
+
+            # 2. identifiants Basic : on ouvre une session suivie
+            if not _basic_auth_ok(request, expected, comptes):
+                return Response(
+                    "Authentification requise.",
+                    status=401,
+                    headers={"WWW-Authenticate": 'Basic realm="Image Finder"'},
+                )
+            auth = request.authorization
+            nom = (auth.username if auth is not None else "") or "imagefinder"
+            jeton = sessions.ouvrir(nom, client_ip(), request.headers.get("User-Agent", ""))
+            if jeton is None:
+                return Response(
+                    "Acces coupe depuis la console Image Finder.",
+                    status=401,
+                    headers={"WWW-Authenticate": 'Basic realm="Image Finder"'},
+                )
+            g.nouvelle_session = jeton
+            g.utilisateur = nom
+            g.role = comptes.role(nom) if comptes.a_des_comptes() else "owner"
+            g.session_id = jeton
+            g.session_ouverte = True
+            return _csrf()
+
+        return _csrf()
+
+    def _csrf():
+        """Verification du jeton anti-CSRF pour les methodes d'ecriture."""
 
         if (
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -251,6 +314,22 @@ def create_app(
                     403,
                 )
         return None
+
+    @app.after_request
+    def poser_cookie_session(response):
+        jeton = getattr(g, "nouvelle_session", "")
+        if jeton:
+            securise = request.headers.get("X-Forwarded-Proto", "") == "https" or request.is_secure
+            response.set_cookie(
+                COOKIE_SESSION,
+                jeton,
+                max_age=12 * 3600,
+                httponly=True,
+                samesite="Lax",
+                secure=securise,
+                path="/",
+            )
+        return response
 
     @app.after_request
     def security_headers(response):
@@ -401,6 +480,7 @@ def create_app(
 
     @app.post("/api/cache/clear")
     def api_cache_clear():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict("attendez la fin de la recherche avant de vider le cache")
         try:
@@ -609,6 +689,7 @@ def create_app(
 
     @app.post("/api/trash/restore")
     def api_trash_restore():
+        exiger_proprietaire()
         payload = json_payload()
         ids = payload.get("ids")
         if isinstance(ids, list) and ids:
@@ -627,6 +708,7 @@ def create_app(
 
     @app.post("/api/trash/empty")
     def api_trash_empty():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict("attendez la fin de la recherche avant de vider la corbeille")
         return jsonify(ok=True, **library.empty_trash())
@@ -650,6 +732,7 @@ def create_app(
 
     @app.post("/api/rename-selection")
     def api_rename_selection():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict("attendez la fin de la recherche avant de renommer une selection")
         payload = json_payload()
@@ -695,6 +778,7 @@ def create_app(
     # ── Reglages (cache, corbeille) ──────────────────────────────
     @app.post("/api/config/limits")
     def api_config_limits():
+        exiger_proprietaire()
         payload = json_payload()
         changed = {}
         if "cache_max_mb" in payload:
@@ -715,6 +799,7 @@ def create_app(
 
     @app.post("/api/inbox/tidy")
     def api_inbox_tidy():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict("attendez la fin de la recherche avant de ranger l'inbox")
         return jsonify(ok=True, **library.tidy_inbox())
@@ -725,6 +810,7 @@ def create_app(
 
     @app.post("/api/move-selection")
     def api_move_selection():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict(
                 "attendez la fin de la recherche avant de deplacer une selection"
@@ -756,6 +842,7 @@ def create_app(
 
     @app.post("/api/delete-selection")
     def api_delete_selection():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict(
                 "attendez la fin de la recherche avant de supprimer une selection"
@@ -780,6 +867,7 @@ def create_app(
 
     @app.post("/api/config/inbox")
     def api_config_inbox():
+        exiger_proprietaire()
         payload = json_payload()
         inbox_mode = payload.get("inbox_mode")
         if not isinstance(inbox_mode, bool):
@@ -793,6 +881,7 @@ def create_app(
 
     @app.post("/api/config/preview")
     def api_config_preview():
+        exiger_proprietaire()
         payload = json_payload()
         preview_enabled = payload.get("preview_enabled")
         if not isinstance(preview_enabled, bool):
@@ -816,6 +905,7 @@ def create_app(
 
     @app.post("/api/config/api-key")
     def api_config_api_key():
+        exiger_proprietaire()
         payload = json_payload()
         provider = str(payload.get("provider") or "").strip().lower()
         key = payload.get("key")
@@ -836,6 +926,7 @@ def create_app(
     @app.post("/api/config/unsplash")
     def api_config_unsplash():
         """Alias historique conserve pour les clients deja ouverts."""
+        exiger_proprietaire()
         payload = json_payload()
         key = payload.get("unsplash_access_key")
         if key is None:
@@ -846,6 +937,7 @@ def create_app(
 
     @app.post("/api/root")
     def api_root():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict(
                 "attendez la fin de la recherche avant de changer de repertoire"
@@ -862,12 +954,14 @@ def create_app(
 
     @app.post("/api/folders")
     def api_create_folder():
+        exiger_proprietaire()
         payload = json_payload()
         name = library.create_folder(payload.get("name") or "")
         return jsonify(ok=True, folder=name)
 
     @app.delete("/api/folders")
     def api_delete_folder():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict(
                 "attendez la fin de la recherche avant de supprimer un dossier"
@@ -881,6 +975,7 @@ def create_app(
 
     @app.post("/api/folders/rename")
     def api_rename_folder():
+        exiger_proprietaire()
         if jobs.active():
             raise JobConflict(
                 "attendez la fin de la recherche avant de renommer un dossier"
@@ -951,6 +1046,7 @@ def create_app(
 
     @app.delete("/api/images")
     def api_delete_image():
+        exiger_proprietaire()
         payload = json_payload()
         if payload.get("confirm") is not True:
             raise ApiError("confirmation manquante")

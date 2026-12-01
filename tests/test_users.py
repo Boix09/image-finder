@@ -125,6 +125,7 @@ def app_comptes(tmp_path, library_dir):
         root=library_dir,
         config_path=tmp_path / "web_config.json",
         password="motdepasse-imagefinder",
+        sessions_path=tmp_path / "sessions.json",
     )
     application.config.update(TESTING=True)
     return application
@@ -137,7 +138,13 @@ def test_serveur_exige_un_compte(app_comptes):
         client.get("/", headers=_entete("imagefinder", "motdepasse-imagefinder")).status_code
         == 200
     )
-    assert client.get("/", headers=_entete("imagefinder", "faux")).status_code == 401
+    # client neuf : pas de cookie de session, seuls les identifiants comptent
+    assert (
+        app_comptes.test_client()
+        .get("/", headers=_entete("imagefinder", "faux"))
+        .status_code
+        == 401
+    )
 
 
 def test_serveur_plusieurs_comptes_a_chaud(app_comptes, tmp_path):
@@ -147,14 +154,19 @@ def test_serveur_plusieurs_comptes_a_chaud(app_comptes, tmp_path):
 
     assert client.get("/", headers=_entete("marie", "motdepasse-marie")).status_code == 200
     assert (
-        client.get(
-            "/", headers=_entete("marie", "motdepasse-imagefinder")
-        ).status_code
+        app_comptes.test_client()
+        .get("/", headers=_entete("marie", "motdepasse-imagefinder"))
+        .status_code
         == 401
     )
 
     registre.supprimer("marie")
-    assert client.get("/", headers=_entete("marie", "motdepasse-marie")).status_code == 401
+    assert (
+        app_comptes.test_client()
+        .get("/", headers=_entete("marie", "motdepasse-marie"))
+        .status_code
+        == 401
+    )
 
 
 def test_healthz_ne_divulgue_rien_sans_auth(app_comptes):

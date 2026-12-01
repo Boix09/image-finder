@@ -306,6 +306,27 @@ Au premier demarrage avec `--password` (ou `IMAGE_FINDER_WEB_PASSWORD`), le comp
 `imagefinder` est cree avec ce mot de passe hache : rien ne change pour toi, et
 l'ancien mot de passe unique n'est plus stocke nulle part.
 
+## Sessions, connexions et roles
+
+Une fois authentifie, le navigateur recoit un **cookie de session** suivi cote
+serveur (`.state/sessions.json`) : c'est ce qui permet de *voir* qui est connecte
+et de *couper* un acces (HTTP Basic seul n'a pas de session a detruire).
+
+Onglet **Comptes et connexions** de la console :
+
+| Element | Detail |
+|---|---|
+| Connexions actives | compte, adresse IP, navigateur, derniere activite, nombre de requetes |
+| Couper cette connexion | ferme la session **et bloque l'empreinte** (compte + IP + navigateur) : la personne reste dehors |
+| Debloquer | retire le blocage ; le retour est possible avec son mot de passe |
+| Tout deconnecter | ferme toutes les sessions sans bloquer personne |
+| Changer le mot de passe | ferme aussi les sessions de ce compte |
+
+Roles : `owner` (tout) et `lecteur` (consultation, recherche, telechargement ;
+**pas** de suppression, deplacement, renommage, corbeille videe ni changement de
+configuration — reponse 403 explicite). L'onglet « Changer l'acces » bascule un
+compte d'un role a l'autre.
+
 ## Console (petite fenetre de controle)
 
 `demarrer-console.bat` ouvre une fenetre Windows qui pilote tout : demarrage et
