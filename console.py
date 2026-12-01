@@ -107,7 +107,7 @@ class Console(tk.Tk):
 
         self.mot_de_passe = ttk.Label(
             bloc,
-            text="mot de passe : " + (self.controleur.mot_de_passe or "aucun (local seul)"),
+            text="mot de passe : " + self._texte_mot_de_passe(),
             style="Valeur.TLabel",
             foreground=GRIS,
         )
@@ -115,8 +115,14 @@ class Console(tk.Tk):
         self.bouton_copier_mdp = ttk.Button(
             bloc, text="Copier le mot de passe", command=self._copier_mot_de_passe
         )
-        if self.controleur.mot_de_passe:
-            self.bouton_copier_mdp.pack(anchor="w", pady=(4, 0))
+        self.bouton_copier_mdp.pack(anchor="w", pady=(4, 0))
+
+    def _texte_mot_de_passe(self) -> str:
+        valeur = self.controleur.mot_de_passe_affiche()
+        if valeur:
+            note = "" if self.controleur.interface.vivant else "  (instance en cours)"
+            return valeur + note
+        return "inconnu (instance lancée ailleurs)"
 
     def _bloc_tunnel(self, parent: ttk.Frame) -> None:
         bloc = ttk.LabelFrame(parent, text=" Cloudflare ", padding=10)
@@ -221,7 +227,7 @@ class Console(tk.Tk):
         self._copier(self.controleur.url_publique)
 
     def _copier_mot_de_passe(self) -> None:
-        self._copier(self.controleur.mot_de_passe)
+        self._copier(self.controleur.mot_de_passe_affiche())
 
     # ── rafraichissement ──────────────────────────────────────────────
     def _rafraichir(self) -> None:
@@ -243,6 +249,9 @@ class Console(tk.Tk):
         )
         self.adresse_publique.configure(
             text=etat["url_publique"] or "aucune adresse"
+        )
+        self.mot_de_passe.configure(
+            text="mot de passe : " + self._texte_mot_de_passe()
         )
         self._ecrire("interface", etat["journal_interface"])
         self._ecrire("tunnel", etat["journal_tunnel"])

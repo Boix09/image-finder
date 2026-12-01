@@ -218,6 +218,9 @@ class Controleur:
     def demarrer_tunnel(self, jetable: bool = False) -> str:
         if self.tunnel.vivant:
             return "tunnel deja en marche"
+        if self.tunnel_en_ligne():
+            self.tunnel.externe = True
+            return "tunnel deja connecte (lance ailleurs)"
         binaire = cloudflared_path()
         if not binaire:
             return "cloudflared introuvable : installez-le d'abord"
@@ -268,13 +271,62 @@ class Controleur:
             "url_publique": self.url_publique,
             "hostname": self.hostname,
             "tunnel_disponible": self.tunnel_disponible(),
+            "mot_de_passe_affiche": self.mot_de_passe_affiche(),
             "journal_interface": self.interface.texte(40),
             "journal_tunnel": self.tunnel.texte(40),
         }
 
+    def mot_de_passe_affiche(self) -> str:
+        """Le mot de passe reellement utilise par l'instance qui tourne."""
+        if self.interface.vivant:
+            return self.mot_de_passe
+        if self.interface.externe:
+            if not getattr(self, "_mdp_externe", ""):
+                self._mdp_externe = mot_de_passe_instance_locale()
+            return getattr(self, "_mdp_externe", "")
+        return self.mot_de_passe
+
     def tout_arreter(self) -> None:
         self.tunnel.arreter()
         self.interface.arreter()
+
+
+def extraire_mot_de_passe(ligne_commande: str) -> str:
+    """Recupere --password "..." dans une ligne de commande de web_app.py."""
+    if not ligne_commande or "web_app.py" not in ligne_commande:
+        return ""
+    morceaux = ligne_commande.split()
+    for index, morceau in enumerate(morceaux):
+        if morceau == "--password" and index + 1 < len(morceaux):
+            return morceaux[index + 1].strip("\"'")
+        if morceau.startswith("--password="):
+            return morceau.split("=", 1)[1].strip("\"'")
+    return ""
+
+
+def mot_de_passe_instance_locale() -> str:
+    """Mot de passe de l'instance deja lancee (lecture de sa ligne de commande)."""
+    try:
+        resultat = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"name='python.exe'\" | "
+                "Where-Object { $_.CommandLine -like '*web_app.py*' } | "
+                "Select-Object -ExpandProperty CommandLine",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for ligne in (resultat.stdout or "").splitlines():
+        trouve = extraire_mot_de_passe(ligne)
+        if trouve:
+            return trouve
+    return ""
 
 
 def mot_de_passe_depuis_environnement() -> str:

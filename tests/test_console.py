@@ -140,3 +140,15 @@ def test_interface_externe_detectee(monkeypatch):
     assert controleur.interface_en_ligne() is True
     assert controleur.interface.externe is True
     assert "externe" in controleur.arreter_interface()
+
+
+def test_extraction_du_mot_de_passe():
+    from console_controller import extraire_mot_de_passe
+
+    assert (
+        extraire_mot_de_passe("python web_app.py --port 8420 --password abc-123")
+        == "abc-123"
+    )
+    assert extraire_mot_de_passe('python web_app.py --password="xyz"') == "xyz"
+    assert extraire_mot_de_passe("python autre.py --password x") == ""
+    assert extraire_mot_de_passe("python web_app.py --port 8420") == ""
