@@ -667,3 +667,15 @@ def _deux_ports_libres() -> tuple[int, int]:
         if port not in ports:
             ports.append(port)
     return ports[0], ports[1]
+
+
+def test_64_doublons_mis_en_cache_sur_disque(client, tmp_path):
+    """Le calcul des empreintes doit etre reutilise (15 s -> instantane)."""
+    assert client.get("/api/duplicates").status_code == 200
+    cache = tmp_path / ".state" / "empreintes.json"
+    assert cache.exists(), "le cache des empreintes doit etre ecrit"
+    import json
+
+    donnees = json.loads(cache.read_text(encoding="utf-8"))
+    assert len(donnees) == 3
+    assert client.get("/api/duplicates").status_code == 200

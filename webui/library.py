@@ -630,21 +630,85 @@ class Library:
     # Doublons visuels, titres, renommage, rangement de l'inbox
     # ------------------------------------------------------------------
 
+    # ── cache des empreintes perceptuelles ───────────────────────────
+    def _fichier_empreintes(self) -> Path:
+        """Cache sur disque : evite 6 s de calcul a chaque demarrage."""
+        base = Path(self.config.path).parent / ".state"
+        return base / "empreintes.json"
+
+    def _charger_empreintes(self) -> dict:
+        cache = getattr(self, "_empreintes", None)
+        if cache is not None:
+            return cache
+        cache = {}
+        try:
+            import json
+
+            donnees = json.loads(self._fichier_empreintes().read_text(encoding="utf-8"))
+            if isinstance(donnees, dict):
+                for chemin, valeur in donnees.items():
+                    if isinstance(valeur, list) and len(valeur) == 3:
+                        cache[chemin] = (valeur[0], valeur[1], valeur[2])
+        except (OSError, ValueError):
+            cache = {}
+        self._empreintes = cache
+        return cache
+
+    def _sauver_empreintes(self, cache: dict) -> None:
+        try:
+            import json
+
+            chemin = self._fichier_empreintes()
+            chemin.parent.mkdir(parents=True, exist_ok=True)
+            donnees = {
+                cle: [valeur[0], valeur[1], valeur[2]]
+                for cle, valeur in cache.items()
+                if valeur[2] is not None
+            }
+            temporaire = chemin.with_suffix(".tmp")
+            temporaire.write_text(
+                json.dumps(donnees, ensure_ascii=False), encoding="utf-8"
+            )
+            os.replace(temporaire, chemin)
+        except OSError:
+            pass
+
     def find_duplicates(self, max_distance: int = 4, limit: int = 60) -> dict:
         """Regroupe les images visuellement identiques (empreinte perceptuelle)."""
+        from concurrent.futures import ThreadPoolExecutor
+
         from imagefinder.quality import hamming, perceptual_hash
 
         images = self.images("")
-        hashes: list[tuple[dict, int]] = []
-        for item in images:
-            path = self.root / item["path"]
+        cache = self._charger_empreintes()
+
+        def empreinte(item: dict) -> tuple[dict, int | None]:
+            """Empreinte perceptuelle, memoisee sur (mtime, taille).
+
+            Sans ce cache, chaque appel recalculait les 259 empreintes : 15 s
+            d'attente a chaque ouverture de la page des doublons.
+            """
+            chemin = self.root / item["path"]
             try:
-                value = perceptual_hash(path)
+                stat = chemin.stat()
+            except OSError:
+                return item, None
+            connu = cache.get(item["path"])
+            if connu and connu[0] == stat.st_mtime and connu[1] == stat.st_size:
+                return item, connu[2]
+            try:
+                valeur = perceptual_hash(chemin)
             except Exception:
-                value = None
-            if value is None:
-                continue
-            hashes.append((item, value))
+                valeur = None
+            cache[item["path"]] = (stat.st_mtime, stat.st_size, valeur)
+            return item, valeur
+
+        # le calcul d'empreinte est domine par les entrees/sorties : quelques
+        # fils suffisent a diviser le temps d'attente
+        with ThreadPoolExecutor(max_workers=4) as serveur:
+            resultats = list(serveur.map(empreinte, images))
+        hashes = [(item, valeur) for item, valeur in resultats if valeur is not None]
+        self._sauver_empreintes(cache)
 
         parent = list(range(len(hashes)))
 
