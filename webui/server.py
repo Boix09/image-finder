@@ -532,7 +532,7 @@ def create_app(
         rapport = (
             chercher_videos(requete, cles=config.api_keys, nombre=18, vertical=vertical)
             if requete
-            else {"videos": [], "total": 0, "sources": [], "sources_sans_cle": []}
+            else {"videos": [], "total": 0, "sources": [], "sources_sans_cle": [], "termes_utilises": []}
         )
         return render_template(
             "videos.html",
@@ -542,6 +542,7 @@ def create_app(
             total=rapport.get("total", 0),
             sources=rapport.get("sources", []),
             sans_cle=rapport.get("sources_sans_cle", []),
+            termes=rapport.get("termes_utilises", []),
         )
 
     @app.get("/api/state")

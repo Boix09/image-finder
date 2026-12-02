@@ -79,6 +79,13 @@
   </p>
   {% endif %}
 
+  {% if termes and termes|length > 1 %}
+  <p class="avertissement">
+    Peu de clips pour « {{ termes[0] }} » : recherche elargie a
+    <strong>{{ termes[1:]|join(", ") }}</strong>.
+  </p>
+  {% endif %}
+
   {% if requete %}
   <p class="etat">
     {{ total }} clip(s) pour « {{ requete }} » —

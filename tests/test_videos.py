@@ -303,3 +303,99 @@ def test_page_videos_sans_requete(client):
     page = client.get("/videos")
     assert page.status_code == 200
     assert "Chercher" in page.get_data(as_text=True)
+
+
+# ── suggestions et relance automatique ───────────────────────────────────
+
+
+def test_suggestions_pour_une_marque_connue():
+    assert "smartphone" in vs.suggestions_pour("iphone")
+    assert "sneakers" in vs.suggestions_pour("chaussures de sport")
+
+
+def test_suggestions_ignorent_les_accents_et_la_casse():
+    assert vs.suggestions_pour("TÉLÉPHONE") == vs.suggestions_pour("telephone")
+
+
+def test_aucun_repli_generique():
+    """« chat » ne doit pas ramener des clips « product » hors sujet."""
+    assert vs.suggestions_pour("chat") == []
+    assert vs.suggestions_pour("football") == []
+
+
+def test_relance_automatique_quand_peu_de_resultats(monkeypatch):
+    appels = []
+
+    def faux_wikimedia(requete, nombre=12):
+        appels.append(requete)
+        if requete != "iphone":
+            return [
+                vs._normaliser(
+                    {
+                        "id": f"w-{requete}",
+                        "source": "wikimedia",
+                        "title": f"Clip {requete}",
+                        "poster": f"https://p/{requete}.jpg",
+                        "url": f"https://p/{requete}.webm",
+                        "width": 1080,
+                        "height": 1920,
+                    }
+                )
+            ]
+        return []
+
+    monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_wikimedia", faux_wikimedia)
+
+    rapport = vs.chercher_videos("iphone", cles={}, nombre=5)
+    assert rapport["total"] >= 1
+    assert "smartphone" in appels  # la relance a bien eu lieu
+    assert rapport["termes_utilises"][0] == "iphone"
+    assert rapport["sources_supplementaires"], "les termes de relance doivent etre signales"
+
+
+def test_pas_de_relance_quand_assez_de_resultats(monkeypatch):
+    def garni(requete, nombre=12):
+        return [
+            vs._normaliser(
+                {
+                    "id": f"w-{index}",
+                    "source": "wikimedia",
+                    "title": f"Clip {index}",
+                    "poster": f"https://p/{index}.jpg",
+                    "url": f"https://p/{index}.webm",
+                    "width": 1080,
+                    "height": 1920,
+                }
+            )
+            for index in range(vs.SEUIL_RELANCE + 1)
+        ]
+
+    monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_wikimedia", garni)
+
+    rapport = vs.chercher_videos("iphone", cles={}, nombre=10)
+    assert rapport["termes_utilises"] == ["iphone"]
+    assert rapport["sources_supplementaires"] == []
+
+
+def test_relance_dedoublonne(monkeypatch):
+    """Le meme clip trouve par deux termes ne doit compter qu une fois."""
+    meme = {
+        "id": "w-1",
+        "source": "wikimedia",
+        "title": "Meme clip",
+        "poster": "https://p/1.jpg",
+        "url": "https://p/1.webm",
+        "width": 1080,
+        "height": 1920,
+    }
+    monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(
+        vs, "chercher_wikimedia", lambda *a, **k: [vs._normaliser(dict(meme))]
+    )
+    rapport = vs.chercher_videos("iphone", cles={}, nombre=5)
+    assert rapport["total"] == 1

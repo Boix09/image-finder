@@ -33,6 +33,64 @@ DUREE_MAX = 30.0          # au-dela, un clip n'illustre plus une fiche produit
 TAILLE_MAX = 40 * 1024 * 1024
 
 
+# Un nom de produit precis (« iphone ») ne renvoie presque rien dans les
+# banques de stock : leurs clips sont etiquetes par contenu (« smartphone »,
+# « phone in hand »). En dessous de SEUIL_RELANCE resultats, on relance donc
+# automatiquement sur des termes plus larges.
+SEUIL_RELANCE = 6
+TERMES_MAX_RELANCE = 2
+SUGGESTIONS = {
+    "iphone": ["smartphone", "phone in hand", "unboxing"],
+    "ipad": ["tablet", "tablet in hand"],
+    "macbook": ["laptop", "laptop on desk"],
+    "airpods": ["earbuds", "headphones"],
+    "samsung": ["smartphone", "android phone"],
+    "galaxy": ["smartphone", "android phone"],
+    "pixel": ["smartphone", "android phone"],
+    "xbox": ["game console", "controller"],
+    "playstation": ["game console", "controller"],
+    "ps5": ["game console", "controller"],
+    "nintendo": ["game console", "controller"],
+    "telephone": ["smartphone", "phone in hand"],
+    "portable": ["smartphone", "laptop"],
+    "montre": ["watch", "wrist watch"],
+    "chaussures": ["shoes", "sneakers"],
+    "basket": ["sneakers", "shoes"],
+    "ordinateur": ["laptop", "computer"],
+    "casque": ["headphones", "earphones"],
+    "ecouteurs": ["earbuds", "earphones"],
+    "sac": ["handbag", "bag"],
+    "cosmetique": ["cosmetics", "makeup product"],
+    "parfum": ["perfume", "fragrance"],
+    "voiture": ["car", "vehicle"],
+    "meuble": ["furniture", "furniture product"],
+    "cuisine": ["kitchen", "cooking"],
+    "unboxing": ["unboxing product", "opening box"],
+    "deballage": ["unboxing product", "opening box"],
+}
+
+
+def sans_accents(texte: str) -> str:
+    """« Telephone » accentue -> « telephone » (comparaison des suggestions)."""
+    table = str.maketrans("àâäéèêëîïôöùûüç", "aaaeeeeiioouuuc")
+    return (texte or "").lower().translate(table)
+
+
+def suggestions_pour(requete: str) -> list[str]:
+    """Termes plus larges a essayer quand la requete exacte ne donne rien."""
+    normalisee = sans_accents(requete).strip()
+    mots = normalisee.split()
+    trouves: list[str] = []
+    for cle, termes in SUGGESTIONS.items():
+        if cle in normalisee or any(cle in mot for mot in mots):
+            for terme in termes:
+                if terme not in trouves:
+                    trouves.append(terme)
+    # Pas de repli generique (« product », « close up ») : il ramenait des
+    # clips hors sujet pour « chat » ou « football ». Mieux vaut zero resultat
+    # qu une video fausse sur une fiche produit.
+    return trouves[:TERMES_MAX_RELANCE]
+
 def _lire_json(url: str, entetes: dict | None = None) -> dict:
     requete = urllib.request.Request(url, headers={"User-Agent": AGENT, **(entetes or {})})
     with urllib.request.urlopen(requete, timeout=DELAI) as reponse:
@@ -221,22 +279,11 @@ def chercher_wikimedia(requete: str, nombre: int = 12) -> list[dict]:
 # ── agregateur ────────────────────────────────────────────────────────────
 
 
-def chercher_videos(
-    requete: str,
-    cles: dict | None = None,
-    nombre: int = 15,
-    vertical: bool = False,
-) -> dict:
-    """Interroge toutes les sources disponibles et renvoie un rapport lisible."""
-    cles = cles or {}
-    requete = (requete or "").strip()[:120]
-    if not requete:
-        return {"ok": False, "error": "requete vide", "videos": [], "sources": []}
-
+def _interroger(requete: str, cles: dict, nombre: int) -> tuple[list[dict], list[dict], list[str]]:
+    """Une passe sur les trois sources : (videos, rapport, sources en panne)."""
     videos: list[dict] = []
     rapport: list[dict] = []
     pannes: list[str] = []
-
     appels = [
         ("pexels", lambda: chercher_pexels(requete, cles.get("pexels", ""), nombre)),
         ("pixabay", lambda: chercher_pixabay(requete, cles.get("pixabay", ""), nombre)),
@@ -249,7 +296,39 @@ def chercher_videos(
             videos.extend(trouvees)
         except Exception as erreur:  # noqa: BLE001 - une source en panne ne bloque pas
             rapport.append({"source": nom, "nombre": 0, "erreur": str(erreur)[:160]})
-            pannes.append(nom)
+            if nom not in pannes:
+                pannes.append(nom)
+    return videos, rapport, pannes
+
+
+def chercher_videos(
+    requete: str,
+    cles: dict | None = None,
+    nombre: int = 15,
+    vertical: bool = False,
+) -> dict:
+    """Interroge toutes les sources, puis relance sur des termes plus larges.
+
+    Un nom de produit precis ne donne presque rien : si la requete exacte
+    rend moins de SEUIL_RELANCE clips, on rejoue avec des termes de contenu
+    (« iphone » -> « smartphone », « phone in hand ») et on fusionne.
+    """
+    cles = cles or {}
+    requete = (requete or "").strip()[:120]
+    if not requete:
+        return {"ok": False, "error": "requete vide", "videos": [], "sources": []}
+
+    videos, rapport, pannes = _interroger(requete, cles, nombre)
+    termes = [requete]
+    supplementaires: list[dict] = []
+    if len(videos) < SEUIL_RELANCE:
+        for terme in suggestions_pour(requete):
+            autres, rapport_autre, pannes_autre = _interroger(terme, cles, nombre)
+            termes.append(terme)
+            if autres:
+                supplementaires.append({"terme": terme, "nombre": len(autres)})
+                videos.extend(autres)
+            pannes.extend(nom for nom in pannes_autre if nom not in pannes)
 
     vus: set[str] = set()
     uniques = []
@@ -273,4 +352,6 @@ def chercher_videos(
         "sources": rapport,
         "sources_sans_cle": sources_absentes,
         "sources_en_panne": pannes,
+        "termes_utilises": termes,
+        "sources_supplementaires": supplementaires,
     }
