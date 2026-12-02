@@ -13,7 +13,7 @@ if /i "%LISTE%"=="--liste" (
 
 echo Arret de l'interface, du tunnel et de la console...
 powershell -NoProfile -Command ^
-  "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cloudflared.exe' -or (($_.Name -like 'python*') -and ($_.CommandLine -match 'web_app.py|tunnel.py|console.py')) } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; Write-Output ('  arrete : ' + $_.Name + ' pid=' + $_.ProcessId) } catch { Write-Output ('  impossible : ' + $_.Name + ' pid=' + $_.ProcessId) } }"
+  "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cloudflared.exe' -or (($_.Name -like 'python*') -and ($_.CommandLine -match 'web_app.py|tunnel.py|console.py')) } | ForEach-Object { $nom = $_.Name; $pid2 = $_.ProcessId; if (-not $pid2) { return }; try { Stop-Process -Id $pid2 -Force -ErrorAction Stop; Write-Output ('  arrete : ' + $nom + ' pid=' + $pid2) } catch { Write-Output ('  impossible : ' + $nom + ' pid=' + $pid2) } }"
 
 echo.
 echo Termine. Plus aucun acces depuis le telephone tant que tu ne relances pas.
