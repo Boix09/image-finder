@@ -177,6 +177,7 @@ def test_une_source_en_panne_ne_bloque_pas_les_autres(monkeypatch):
 
     monkeypatch.setattr(vs, "chercher_pexels", casse)
     monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_internet_archive", lambda *a, **k: [])
     monkeypatch.setattr(
         vs,
         "chercher_wikimedia",
@@ -207,6 +208,7 @@ def test_doublons_ecartes(monkeypatch):
     }
     monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_internet_archive", lambda *a, **k: [])
     monkeypatch.setattr(
         vs, "chercher_wikimedia", lambda *a, **k: [vs._normaliser(dict(video)), vs._normaliser(dict(video))]
     )
@@ -238,6 +240,7 @@ def test_filtre_vertical(monkeypatch):
     )
     monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_internet_archive", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_wikimedia", lambda *a, **k: [horizontal, vertical])
     rapport = vs.chercher_videos("test", cles={}, vertical=True)
     assert rapport["total"] == 1
@@ -346,6 +349,7 @@ def test_relance_automatique_quand_peu_de_resultats(monkeypatch):
 
     monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_internet_archive", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_wikimedia", faux_wikimedia)
 
     rapport = vs.chercher_videos("iphone", cles={}, nombre=5)
@@ -374,6 +378,7 @@ def test_pas_de_relance_quand_assez_de_resultats(monkeypatch):
 
     monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_internet_archive", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_wikimedia", garni)
 
     rapport = vs.chercher_videos("iphone", cles={}, nombre=10)
@@ -394,8 +399,82 @@ def test_relance_dedoublonne(monkeypatch):
     }
     monkeypatch.setattr(vs, "chercher_pexels", lambda *a, **k: [])
     monkeypatch.setattr(vs, "chercher_pixabay", lambda *a, **k: [])
+    monkeypatch.setattr(vs, "chercher_internet_archive", lambda *a, **k: [])
     monkeypatch.setattr(
         vs, "chercher_wikimedia", lambda *a, **k: [vs._normaliser(dict(meme))]
     )
     rapport = vs.chercher_videos("iphone", cles={}, nombre=5)
     assert rapport["total"] == 1
+
+
+# ── Internet Archive (sans cle, licences filtrees) ───────────────────────
+
+
+@pytest.mark.parametrize(
+    "licence, attendu",
+    [
+        ("http://creativecommons.org/licenses/by/3.0/", True),
+        ("https://creativecommons.org/licenses/by-sa/4.0/", True),
+        ("http://creativecommons.org/publicdomain/zero/1.0/", True),
+        ("http://creativecommons.org/publicdomain/mark/1.0/", True),
+        ("http://creativecommons.org/licenses/by-nc-nd/3.0/", False),
+        ("http://creativecommons.org/licenses/by-nc/4.0/", False),
+        ("http://creativecommons.org/licenses/by-nd/4.0/", False),
+        ("", False),
+        ("copyright", False),
+    ],
+)
+def test_licence_commerciale(licence, attendu):
+    """BY-NC-ND est interdit dans une boutique : c'est le cas des deballages IA."""
+    assert vs.licence_commerciale(licence) is attendu
+
+
+def test_fichier_archive_choisit_le_plus_leger():
+    fichiers = [
+        {"name": "master.mkv", "size": 2 * 1024 * 1024 * 1024},
+        {"name": "film 4k.mp4", "size": 45 * 1024 * 1024},
+        {"name": "film 1080p.mp4", "size": 8 * 1024 * 1024},
+        {"name": "pochette.jpg", "size": 10_000},
+    ]
+    choisi = vs._fichier_archive(fichiers)
+    assert choisi["nom"] == "film 1080p.mp4"
+
+
+def test_fichier_archive_refuse_tout_trop_lourd():
+    assert vs._fichier_archive([{"name": "a.mp4", "size": vs.TAILLE_MAX + 1}]) is None
+
+
+def test_archive_normalise_et_filtre_les_licences(monkeypatch):
+    def faux_json(url, entetes=None):
+        if "advancedsearch" in url:
+            return {
+                "response": {
+                    "docs": [
+                        {
+                            "identifier": "libre",
+                            "title": "Deballage libre",
+                            "licenseurl": "https://creativecommons.org/licenses/by/4.0/",
+                            "creator": "Alice",
+                        },
+                        {
+                            "identifier": "ferme",
+                            "title": "Deballage non commercial",
+                            "licenseurl": "https://creativecommons.org/licenses/by-nc-nd/3.0/",
+                        },
+                    ]
+                }
+            }
+        return {
+            "files": [{"name": "video 1080p.mp4", "size": 5_000_000}],
+            "metadata": {"title": "Deballage libre", "length": "00:12", "width": 1920, "height": 1080},
+        }
+
+    monkeypatch.setattr(vs, "_lire_json", faux_json)
+    videos = vs.chercher_internet_archive("deballage", nombre=5)
+    assert len(videos) == 1
+    video = videos[0]
+    assert video["id"] == "archive-libre"
+    assert video["poster"] == "https://archive.org/services/img/libre"
+    assert video["duration"] == 12.0
+    assert video["vertical"] is False
+    assert "video%201080p.mp4" in video["url"]

@@ -276,6 +276,103 @@ def chercher_wikimedia(requete: str, nombre: int = 12) -> list[dict]:
     return [video for video in resultats if _acceptable(video)]
 
 
+# ── Internet Archive (sans cle) ───────────────────────────────────
+# Pexels suspend les nouvelles cles : Archive.org reste ouvert, sans compte.
+# En revanche beaucoup de clips y sont CC BY-NC-ND (non commercial) : on ne
+# garde donc QUE les licences utilisables dans une boutique.
+IA_LICENCES_OK = (
+    "publicdomain/zero",
+    "publicdomain/mark",
+    "licenses/by/",
+    "licenses/by-sa/",
+)
+IA_LICENCES_KO = ("/by-nc", "/by-nd", "/by-nc-sa", "/by-nc-nd")
+
+
+def licence_commerciale(url: str) -> bool:
+    """Vrai si la licence autorise un usage commercial sans derivatives interdits."""
+    bas = (url or "").lower()
+    if not bas:
+        return False
+    if any(motif in bas for motif in IA_LICENCES_KO):
+        return False
+    return any(motif in bas for motif in IA_LICENCES_OK)
+
+
+def _fichier_archive(fichiers: list[dict]) -> dict | None:
+    """Plus petit mp4 sous le plafond de taille (evite les masters de 2 Go)."""
+    candidats = []
+    for fichier in fichiers:
+        nom = str(fichier.get("name") or "")
+        if not nom.lower().endswith((".mp4", ".webm", ".ogv")):
+            continue
+        taille = int(fichier.get("size") or 0)
+        if taille > TAILLE_MAX:
+            continue
+        candidats.append({"nom": nom, "taille": taille})
+    if not candidats:
+        return None
+    return min(candidats, key=lambda item: item["taille"] or 10 ** 12)
+
+
+def chercher_internet_archive(requete: str, nombre: int = 10) -> list[dict]:
+    """Videos d archive.org, licences commerciales uniquement, sans cle."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    parametres = {
+        "q": f"({requete}) AND mediatype:movies",
+        "fl[]": ["identifier", "title", "licenseurl", "creator"],
+        "rows": str(max(20, min(120, nombre * 6))),
+        "page": "1",
+        "output": "json",
+        "sort[]": "downloads desc",
+    }
+    url = "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(
+        parametres, doseq=True
+    )
+    docs = (_lire_json(url).get("response") or {}).get("docs") or []
+    retenus = [
+        doc
+        for doc in docs
+        if licence_commerciale(str(doc.get("licenseurl") or ""))
+    ][:nombre]
+    if not retenus:
+        return []
+
+    def details(doc: dict) -> dict | None:
+        identifiant = str(doc.get("identifier") or "")
+        if not identifiant:
+            return None
+        try:
+            meta = _lire_json(f"https://archive.org/metadata/{identifiant}")
+        except Exception:  # noqa: BLE001 - un element casse ne bloque pas la liste
+            return None
+        fichier = _fichier_archive(meta.get("files") or [])
+        if fichier is None:
+            return None
+        metadonnees = meta.get("metadata") or {}
+        return _normaliser(
+            {
+                "id": f"archive-{identifiant}",
+                "source": "archive",
+                "title": doc.get("title") or metadonnees.get("title") or identifiant,
+                "poster": f"https://archive.org/services/img/{identifiant}",
+                "url": f"https://archive.org/download/{identifiant}/"
+                + urllib.parse.quote(fichier["nom"]),
+                "page": f"https://archive.org/details/{identifiant}",
+                "author": str(doc.get("creator") or metadonnees.get("creator") or ""),
+                "duration": _secondes(metadonnees.get("length") or ""),
+                "width": int(metadonnees.get("width") or 0),
+                "height": int(metadonnees.get("height") or 0),
+                "bytes": fichier["taille"],
+                "license": str(doc.get("licenseurl") or ""),
+            }
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as serveur:
+        resultats = list(serveur.map(details, retenus))
+    return [video for video in resultats if video is not None and _acceptable(video)]
+
 # ── agregateur ────────────────────────────────────────────────────────────
 
 
@@ -288,6 +385,7 @@ def _interroger(requete: str, cles: dict, nombre: int) -> tuple[list[dict], list
         ("pexels", lambda: chercher_pexels(requete, cles.get("pexels", ""), nombre)),
         ("pixabay", lambda: chercher_pixabay(requete, cles.get("pixabay", ""), nombre)),
         ("wikimedia", lambda: chercher_wikimedia(requete, nombre)),
+        ("archive", lambda: chercher_internet_archive(requete, nombre)),
     ]
     for nom, appel in appels:
         try:
