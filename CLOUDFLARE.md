@@ -169,3 +169,18 @@ un *Public Hostname* `marie.<ton-domaine>` sur son tunnel dans ton tableau de bo
 - un tunnel jetable expose l'interface à Internet : à réserver aux tests courts ;
 - arrêter le tunnel (`Ctrl+C`, ou bouton Arrêter dans la console) ferme l'accès
   immédiatement.
+
+## Ancien service Windows `Cloudflared` (tunnel `taskflow-dev`)
+
+| | |
+|---|---|
+Etat depuis le 02/12/2026 | **arrete**, demarrage **manuel** (n'est plus lance au demarrage du PC) |
+A quoi il servait | un tunnel cree en mai 2026 pour exposer un serveur de dev a ton telephone |
+Pourquoi il est inutile | le projet TaskFlow est deploye sur Vercel (`taskflow-ecru-five.vercel.app`), il n'a pas besoin de tunnel |
+Le remettre en service | PowerShell **en administrateur** : `Start-Service Cloudflared` (et `Set-Service Cloudflared -StartupType Automatic` pour le rendre permanent) |
+
+Image Finder **n'utilise pas** ce service : son propre tunnel `imagefinder` est lance par la console.
+Les boutons de la console ne peuvent pas l'arreter (protection : les processus de la
+session 0, celle des services Windows, sont ignores).
+
+Le tunnel `panelzz` (cree en juillet 2026) n'a aucune connexion : il dort.
