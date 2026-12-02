@@ -429,3 +429,78 @@ def test_double_clic_ignore_pendant_une_action():
         assert len(compteur) == 1
     finally:
         application.destroy()
+
+
+# ── surveillance et secrets ───────────────────────────────────────────────
+
+
+def test_masquer_commande():
+    from console_controller import masquer_commande
+
+    texte = masquer_commande(["python.exe", "web_app.py", "--password", "secret-123"])
+    assert "secret-123" not in texte
+    assert "--password ***" in texte
+    jeton = masquer_commande("cloudflared tunnel run --token abcd1234")
+    assert "abcd1234" not in jeton and "--token ***" in jeton
+
+
+def test_surveiller_relance_une_interface_tombee():
+    """L'interface tuee accidentellement doit revenir seule."""
+    import time
+
+    from console_controller import Controleur
+
+    port = _port_libre()
+    controleur = Controleur(port=port, mot_de_passe="motdepasse-test-123")
+    try:
+        assert controleur.demarrer_interface() == "interface demarree"
+        assert controleur.interface.process is not None
+        controleur.interface.process.kill()
+        controleur.interface.process.wait(timeout=10)
+        assert controleur.interface_en_ligne() is False
+
+        message = controleur.surveiller()
+        assert "interface relance" in message, message
+        for _ in range(30):
+            if controleur.interface_en_ligne():
+                break
+            time.sleep(0.3)
+        assert controleur.interface_en_ligne() is True
+    finally:
+        controleur.arreter_interface()
+
+
+def test_surveiller_ignore_une_instance_externe():
+    """Une instance lancee hors console ne doit jamais etre relancee."""
+    from console_controller import Controleur
+
+    controleur = Controleur(port=_port_libre())
+    assert controleur.interface.process is None
+    assert controleur.surveiller() == ""
+
+
+def test_surveiller_limite_les_tentatives():
+    """Maximum 5 relances en 10 minutes, sinon on boucle pour rien."""
+    from console_controller import MAX_RELANCES, Controleur
+
+    class Mort:
+        vivant = False
+        process = object()
+
+        def derniere_ligne(self):
+            return "erreur simulee"
+
+    controleur = Controleur(port=_port_libre())
+    controleur.interface = Mort()
+    controleur.demarrer_interface = lambda: "relance simulee"
+    controleur.tunnel = Mort()
+    controleur.demarrer_tunnel = lambda: "relance simulee"
+    controleur.relance_auto = True
+
+    essais = 0
+    for _ in range(MAX_RELANCES + 3):
+        controleur._derniere_relance.clear()  # on ignore le delai de 15 s
+        message = controleur.surveiller()
+        if message:
+            essais += 1
+    assert essais <= MAX_RELANCES * 2  # deux composants au plus

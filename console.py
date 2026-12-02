@@ -77,6 +77,9 @@ class Console(tk.Tk):
         if autostart:
             self._demarrer_tout()
         self.after(600, self._rafraichir)
+        self.after(5000, self._surveiller)
+        # une erreur dans un rappel Tk ne doit pas disparaitre
+        self.report_callback_exception = self._erreur_tk
 
     def _premier_plan(self) -> None:
         try:
@@ -361,6 +364,35 @@ class Console(tk.Tk):
             self._file.put(("message", message, time.perf_counter() - depart))
 
         threading.Thread(target=tache, daemon=True).start()
+
+    def _erreur_tk(self, exc, valeur, trace) -> None:
+        """Trace les erreurs des rappels Tk (sinon elles sont muettes)."""
+        try:
+            journal = HERE / ".state" / "console-erreur.log"
+            journal.parent.mkdir(parents=True, exist_ok=True)
+            with journal.open("a", encoding="utf-8") as poignee:
+                poignee.write(
+                    time.strftime("%Y-%m-%d %H:%M:%S ")
+                    + "".join(traceback.format_exception(exc, valeur, trace))
+                    + chr(10)
+                )
+        except OSError:
+            pass
+        self.statut.configure(text=f"erreur : {valeur}")
+
+    def _surveiller(self) -> None:
+        """Relance l'interface ou le tunnel s'ils sont tombes tout seuls."""
+
+        def tache() -> None:
+            try:
+                message = self.controleur.surveiller()
+            except Exception as exc:  # noqa: BLE001
+                message = f"erreur de surveillance : {exc}"
+            if message:
+                self._file.put(("message", message))
+
+        threading.Thread(target=tache, daemon=True).start()
+        self.after(5000, self._surveiller)
 
     def _fin_action(self) -> None:
         self.progression.stop()

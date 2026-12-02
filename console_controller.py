@@ -24,8 +24,24 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 URL_CLOUDFLARE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.IGNORECASE)
+# jamais de secret en clair dans les journaux
+SECRET_ARG = re.compile(r"(--(?:password|token)[\s=]+)\S+", re.IGNORECASE)
+
+
+def masquer_commande(commande: list[str] | str) -> str:
+    """Commande affichable : mot de passe et jeton remplaces par ***."""
+    texte = commande if isinstance(commande, str) else " ".join(commande)
+    return SECRET_ARG.sub(lambda trouve: trouve.group(1) + "***", texte)
+
+
 CONFIG_TUNNEL = Path.home() / ".cloudflared" / "config-imagefinder.yml"
 NOM_TUNNEL = "imagefinder"
+
+# relance automatique : un tunnel Cloudflare peut echouer au demarrage
+# (DNS argotunnel.com indisponible une seconde) ; sans relance, le site
+# reste injoignable jusqu'a un clic manuel.
+MAX_RELANCES = 5
+DELAI_RELANCE = 15.0
 
 
 def executable_python() -> str:
@@ -289,6 +305,8 @@ class Service:
     lignes: collections.deque = field(default_factory=lambda: collections.deque(maxlen=400))
     url: str = ""
     externe: bool = False
+    # fichier de journal : une mort silencieuse du processus laisse des traces
+    journal: Path | None = None
 
     # ── cycle de vie ───────────────────────────────────────────────────
     def demarrer(self, commande: list[str]) -> None:
@@ -309,6 +327,10 @@ class Service:
             errors="replace",
             **_sans_fenetre(),
         )
+        self._journaliser(
+            f"=== demarrage {time.strftime('%Y-%m-%d %H:%M:%S')} : "
+            f"{masquer_commande(self.commande)} ==="
+        )
         threading.Thread(target=self._lire, daemon=True).start()
 
     def _lire(self) -> None:
@@ -318,6 +340,7 @@ class Service:
         for ligne in flux:
             texte = ligne.rstrip()
             self.lignes.append(texte)
+            self._journaliser(texte)
             trouve = URL_CLOUDFLARE.search(texte)
             if trouve:
                 self.url = trouve.group(0)
@@ -338,6 +361,18 @@ class Service:
                     pass
         self.process = None
 
+    def _journaliser(self, ligne: str) -> None:
+        if self.journal is None:
+            return
+        try:
+            self.journal.parent.mkdir(parents=True, exist_ok=True)
+            if self.journal.exists() and self.journal.stat().st_size > 1024 * 1024:
+                self.journal.replace(self.journal.with_suffix(".log.1"))
+            with self.journal.open("a", encoding="utf-8") as poignee:
+                poignee.write(ligne + "\n")
+        except OSError:
+            pass
+
     @property
     def vivant(self) -> bool:
         return self.process is not None and self.process.poll() is None
@@ -355,14 +390,18 @@ class Controleur:
     def __init__(self, port: int = 8420, mot_de_passe: str = "") -> None:
         self.port = port
         self.mot_de_passe = mot_de_passe
-        self.interface = Service("interface")
-        self.tunnel = Service("tunnel")
+        journal = HERE / ".state"
+        self.interface = Service("interface", journal=journal / "interface.log")
+        self.tunnel = Service("tunnel", journal=journal / "tunnel.log")
         self.hostname = hostname_du_config()
         # Sonde l'adresse publique au plus toutes les 10 s : c'est la seule
         # facon fiable de savoir qu'un tunnel lance ailleurs est bien connecte.
         self._sonde_url = ""
         self._sonde_ok = False
         self._sonde_quand = 0.0
+        self.relance_auto = True
+        self._tentatives: dict[str, list[float]] = {"interface": [], "tunnel": []}
+        self._derniere_relance: dict[str, float] = {}
 
     # ── interface web ──────────────────────────────────────────────────
     @property
@@ -593,6 +632,38 @@ class Controleur:
         )
         sortie = (resultat.stdout or resultat.stderr).strip().splitlines()
         return sortie[-1] if sortie else "configuration valide"
+
+    # ── surveillance ──────────────────────────────────────────────────
+    def surveiller(self) -> str:
+        """Relance ce que la console a lance et qui est tombe tout seul.
+
+        Ne touche jamais a une instance lancee ailleurs (`process` a None) :
+        l'utilisateur garde la main sur ce qu'il a demarre lui-meme.
+        """
+        if not self.relance_auto:
+            return ""
+        messages: list[str] = []
+        for nom, service, relancer in (
+            ("interface", self.interface, self.demarrer_interface),
+            ("tunnel", self.tunnel, self.demarrer_tunnel),
+        ):
+            if service.process is None or service.vivant:
+                continue
+            maintenant = time.time()
+            recentes = [t for t in self._tentatives[nom] if maintenant - t < 600]
+            self._tentatives[nom] = recentes
+            if len(recentes) >= MAX_RELANCES:
+                continue
+            if maintenant - self._derniere_relance.get(nom, 0.0) < DELAI_RELANCE:
+                continue
+            self._tentatives[nom].append(maintenant)
+            self._derniere_relance[nom] = maintenant
+            derniere = service.derniere_ligne()
+            essai = relancer()
+            messages.append(f"{nom} relance ({essai})")
+            if derniere:
+                messages.append(derniere[:160])
+        return " · ".join(messages)
 
     # ── resume pour l'affichage ───────────────────────────────────────
     def etat(self) -> dict:
