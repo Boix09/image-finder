@@ -1,0 +1,276 @@
+"""Recherche de videos courtes pour illustrer une fiche produit.
+
+Trois sources, une seule forme de resultat :
+
+    {
+      "id": "...",            identifiant unique (prefixe par la source)
+      "source": "pexels",     pexels | pixabay | wikimedia
+      "title": "...",
+      "poster": "https://…",  image d'apercu (obligatoire pour la grille)
+      "url": "https://…",     fichier video a telecharger
+      "page": "https://…",    page d'origine (credit / licence)
+      "author": "...",
+      "duration": 12.4,       secondes (0 si inconnue)
+      "width": 1080,
+      "height": 1920,
+      "vertical": true,
+      "bytes": 4200000,       taille du fichier (0 si inconnue)
+    }
+
+Wikimedia fonctionne sans cle ; Pexels et Pixabay exigent une cle gratuite.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+import urllib.request
+
+AGENT = "ImageFinder/3.21 (recherche de videos; contact: utilisateur local)"
+DELAI = 12.0
+DUREE_MAX = 30.0          # au-dela, un clip n'illustre plus une fiche produit
+TAILLE_MAX = 40 * 1024 * 1024
+
+
+def _lire_json(url: str, entetes: dict | None = None) -> dict:
+    requete = urllib.request.Request(url, headers={"User-Agent": AGENT, **(entetes or {})})
+    with urllib.request.urlopen(requete, timeout=DELAI) as reponse:
+        return json.loads(reponse.read().decode("utf-8", "replace"))
+
+
+def _secondes(texte: str) -> float:
+    """« PT12.5S » ou « 00:12 » -> secondes."""
+    if not texte:
+        return 0.0
+    trouve = re.fullmatch(r"PT(?:(\d+)M)?(?:([\d.]+)S)?", str(texte).strip())
+    if trouve:
+        minutes = float(trouve.group(1) or 0)
+        return round(minutes * 60 + float(trouve.group(2) or 0), 1)
+    morceaux = str(texte).split(":")
+    try:
+        nombres = [float(morceau) for morceau in morceaux]
+    except ValueError:
+        return 0.0
+    total = 0.0
+    for nombre in nombres:
+        total = total * 60 + nombre
+    return round(total, 1)
+
+
+def _normaliser(entree: dict) -> dict:
+    """Complete et filtre un resultat brut."""
+    largeur = int(entree.get("width") or 0)
+    hauteur = int(entree.get("height") or 0)
+    entree["width"] = largeur
+    entree["height"] = hauteur
+    entree["vertical"] = hauteur > largeur > 0
+    entree["duration"] = float(entree.get("duration") or 0)
+    entree["bytes"] = int(entree.get("bytes") or 0)
+    return entree
+
+
+def _acceptable(video: dict) -> bool:
+    if not video.get("url") or not video.get("poster"):
+        return False
+    if video["duration"] and video["duration"] > DUREE_MAX:
+        return False
+    if video["bytes"] and video["bytes"] > TAILLE_MAX:
+        return False
+    return True
+
+
+# ── Pexels ────────────────────────────────────────────────────────────────
+
+
+def chercher_pexels(requete: str, cle: str, nombre: int = 15) -> list[dict]:
+    if not cle:
+        return []
+    url = "https://api.pexels.com/v1/videos/search?" + urllib.parse.urlencode(
+        {"query": requete, "per_page": max(1, min(80, nombre)), "size": "medium"}
+    )
+    donnees = _lire_json(url, {"Authorization": cle})
+    resultats = []
+    for item in donnees.get("videos", []):
+        fichiers = item.get("video_files") or []
+        # on prefere un fichier « hd » raisonnable, sinon le plus petit
+        choisi = None
+        for fichier in sorted(
+            (f for f in fichiers if f.get("link")),
+            key=lambda f: (f.get("width") or 0) * (f.get("height") or 0),
+        ):
+            if (fichier.get("width") or 0) <= 1920:
+                choisi = fichier
+        if choisi is None and fichiers:
+            choisi = min(fichiers, key=lambda f: (f.get("width") or 0))
+        if choisi is None:
+            continue
+        resultats.append(
+            _normaliser(
+                {
+                    "id": f"pexels-{item.get('id')}",
+                    "source": "pexels",
+                    "title": (item.get("user") or {}).get("name") or "Clip Pexels",
+                    "poster": item.get("image") or "",
+                    "url": choisi.get("link") or "",
+                    "page": item.get("url") or "",
+                    "author": (item.get("user") or {}).get("name") or "",
+                    "duration": item.get("duration") or 0,
+                    "width": choisi.get("width") or item.get("width") or 0,
+                    "height": choisi.get("height") or item.get("height") or 0,
+                    "bytes": 0,
+                }
+            )
+        )
+    return [video for video in resultats if _acceptable(video)]
+
+
+# ── Pixabay ───────────────────────────────────────────────────────────────
+
+
+def chercher_pixabay(requete: str, cle: str, nombre: int = 15) -> list[dict]:
+    if not cle:
+        return []
+    url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
+        {"key": cle, "q": requete, "per_page": max(3, min(200, nombre)), "safesearch": "true"}
+    )
+    donnees = _lire_json(url)
+    resultats = []
+    for item in donnees.get("hits", []):
+        variantes = item.get("videos") or {}
+        choisi = None
+        for nom in ("medium", "small", "tiny", "large"):
+            variante = variantes.get(nom) or {}
+            if variante.get("url"):
+                choisi = variante
+                break
+        if choisi is None:
+            continue
+        resultats.append(
+            _normaliser(
+                {
+                    "id": f"pixabay-{item.get('id')}",
+                    "source": "pixabay",
+                    "title": item.get("tags") or "Clip Pixabay",
+                    "poster": (variantes.get("medium") or variantes.get("small") or {}).get("thumbnail")
+                    or item.get("picture_id")
+                    and f"https://i.vimeocdn.com/video/{item.get('picture_id')}_295x166.jpg"
+                    or "",
+                    "url": choisi.get("url") or "",
+                    "page": item.get("pageURL") or "",
+                    "author": item.get("user") or "",
+                    "duration": item.get("duration") or 0,
+                    "width": choisi.get("width") or 0,
+                    "height": choisi.get("height") or 0,
+                    "bytes": choisi.get("size") or 0,
+                }
+            )
+        )
+    return [video for video in resultats if _acceptable(video)]
+
+
+# ── Wikimedia Commons (sans cle) ──────────────────────────────────────────
+
+
+def chercher_wikimedia(requete: str, nombre: int = 12) -> list[dict]:
+    """Videos libres de Commons : utile sans aucune cle API."""
+    recherche = urllib.parse.urlencode(
+        {
+            "action": "query",
+            "format": "json",
+            "generator": "search",
+            "gsrsearch": f"filetype:video {requete}",
+            "gsrnamespace": "6",
+            "gsrlimit": str(max(1, min(50, nombre))),
+            "prop": "imageinfo",
+            "iiprop": "url|size|mime|extmetadata",
+            "iiurlwidth": "640",
+        }
+    )
+    donnees = _lire_json("https://commons.wikimedia.org/w/api.php?" + recherche)
+    pages = (donnees.get("query") or {}).get("pages") or {}
+    resultats = []
+    for page in pages.values():
+        infos = (page.get("imageinfo") or [{}])[0]
+        mime = infos.get("mime") or ""
+        if "video" not in mime and not str(infos.get("url", "")).lower().endswith(
+            (".webm", ".ogv", ".mp4")
+        ):
+            continue
+        metadonnees = infos.get("extmetadata") or {}
+        resultats.append(
+            _normaliser(
+                {
+                    "id": f"wikimedia-{page.get('pageid')}",
+                    "source": "wikimedia",
+                    "title": page.get("title", "").removeprefix("File:"),
+                    "poster": infos.get("thumburl") or "",
+                    "url": infos.get("url") or "",
+                    "page": infos.get("descriptionurl") or "",
+                    "author": (metadonnees.get("Artist") or {}).get("value", "")[:120],
+                    "duration": _secondes((metadonnees.get("Duration") or {}).get("value", "")),
+                    "width": infos.get("width") or 0,
+                    "height": infos.get("height") or 0,
+                    "bytes": infos.get("size") or 0,
+                }
+            )
+        )
+    return [video for video in resultats if _acceptable(video)]
+
+
+# ── agregateur ────────────────────────────────────────────────────────────
+
+
+def chercher_videos(
+    requete: str,
+    cles: dict | None = None,
+    nombre: int = 15,
+    vertical: bool = False,
+) -> dict:
+    """Interroge toutes les sources disponibles et renvoie un rapport lisible."""
+    cles = cles or {}
+    requete = (requete or "").strip()[:120]
+    if not requete:
+        return {"ok": False, "error": "requete vide", "videos": [], "sources": []}
+
+    videos: list[dict] = []
+    rapport: list[dict] = []
+    pannes: list[str] = []
+
+    appels = [
+        ("pexels", lambda: chercher_pexels(requete, cles.get("pexels", ""), nombre)),
+        ("pixabay", lambda: chercher_pixabay(requete, cles.get("pixabay", ""), nombre)),
+        ("wikimedia", lambda: chercher_wikimedia(requete, nombre)),
+    ]
+    for nom, appel in appels:
+        try:
+            trouvees = appel()
+            rapport.append({"source": nom, "nombre": len(trouvees), "erreur": ""})
+            videos.extend(trouvees)
+        except Exception as erreur:  # noqa: BLE001 - une source en panne ne bloque pas
+            rapport.append({"source": nom, "nombre": 0, "erreur": str(erreur)[:160]})
+            pannes.append(nom)
+
+    vus: set[str] = set()
+    uniques = []
+    for video in sorted(videos, key=lambda v: (not v["vertical"], -v["width"])):
+        cle = video["url"].split("?")[0]
+        if cle in vus:
+            continue
+        vus.add(cle)
+        uniques.append(video)
+    if vertical:
+        uniques = [video for video in uniques if video["vertical"]]
+
+    sources_absentes = [
+        nom for nom in ("pexels", "pixabay") if not cles.get(nom)
+    ]
+    return {
+        "ok": True,
+        "query": requete,
+        "videos": uniques,
+        "total": len(uniques),
+        "sources": rapport,
+        "sources_sans_cle": sources_absentes,
+        "sources_en_panne": pannes,
+    }

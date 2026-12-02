@@ -506,6 +506,44 @@ def create_app(
             return jsonify(ok=True)
         return jsonify(ok=True, app="image-finder", version=VERSION)
 
+    @app.get("/api/videos")
+    def api_videos():
+        """Recherche de videos courtes (prototype : Wikimedia sans cle)."""
+        from imagefinder.video_sources import chercher_videos
+
+        requete = (request.args.get("q") or "").strip()
+        vertical = request.args.get("vertical") in {"1", "true", "oui"}
+        try:
+            nombre = max(1, min(40, int(request.args.get("n") or 15)))
+        except ValueError:
+            nombre = 15
+        rapport = chercher_videos(
+            requete, cles=config.api_keys, nombre=nombre, vertical=vertical
+        )
+        return jsonify(rapport)
+
+    @app.get("/videos")
+    def page_videos():
+        """Page de jugement du prototype (grille de clips)."""
+        from imagefinder.video_sources import chercher_videos
+
+        requete = (request.args.get("q") or "").strip()
+        vertical = request.args.get("vertical") in {"1", "true", "oui"}
+        rapport = (
+            chercher_videos(requete, cles=config.api_keys, nombre=18, vertical=vertical)
+            if requete
+            else {"videos": [], "total": 0, "sources": [], "sources_sans_cle": []}
+        )
+        return render_template(
+            "videos.html",
+            requete=requete,
+            vertical=vertical,
+            videos=rapport.get("videos", []),
+            total=rapport.get("total", 0),
+            sources=rapport.get("sources", []),
+            sans_cle=rapport.get("sources_sans_cle", []),
+        )
+
     @app.get("/api/state")
     def api_state():
         return jsonify(state_payload())

@@ -3520,3 +3520,21 @@ body.lightbox-open {
 .toast-action:hover {
   background: var(--surface-3);
 }
+
+/* lien vers la recherche de videos (prototype) */
+.field-turn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px dashed var(--border, #d3d7de);
+  border-radius: 10px;
+  text-decoration: none;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+.field-turn:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+}
