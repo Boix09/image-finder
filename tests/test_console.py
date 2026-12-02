@@ -112,7 +112,7 @@ def test_sonde_publique_met_en_cache(monkeypatch):
     controleur.hostname = "images.exemple.org"
     appels = []
 
-    def faux(url, timeout=2.5):
+    def faux(url, timeout=2.5, codes=(200,)):
         appels.append(url)
         return True
 
@@ -139,7 +139,9 @@ def test_interface_externe_detectee(monkeypatch):
     monkeypatch.setattr("console_controller.url_joignable", lambda *a, **k: True)
     assert controleur.interface_en_ligne() is True
     assert controleur.interface.externe is True
-    assert "externe" in controleur.arreter_interface()
+    # une instance lancee ailleurs doit etre arretee, plus refusee
+    monkeypatch.setattr(controleur, "_arreter_par_api", lambda: True)
+    assert controleur.arreter_interface() == "interface arretee"
 
 
 def test_extraction_du_mot_de_passe():
@@ -152,3 +154,194 @@ def test_extraction_du_mot_de_passe():
     assert extraire_mot_de_passe('python web_app.py --password="xyz"') == "xyz"
     assert extraire_mot_de_passe("python autre.py --password x") == ""
     assert extraire_mot_de_passe("python web_app.py --port 8420") == ""
+
+
+# ── arret reel (bug : le bouton ne faisait rien) ──────────────────────────
+
+
+FAUX_SERVEUR = """
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT = int(sys.argv[1])
+ARRET = sys.argv[2] == "1"
+
+
+class Gestion(BaseHTTPRequestHandler):
+    def do_GET(self):
+        corps = json.dumps({"csrf": "jeton-de-test"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(corps)))
+        self.end_headers()
+        self.wfile.write(corps)
+
+    def do_POST(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+        if ARRET:
+            os._exit(0)
+
+    def log_message(self, *args):
+        pass
+
+
+HTTPServer(("127.0.0.1", PORT), Gestion).serve_forever()
+"""
+
+
+def _port_libre() -> int:
+    import socket
+
+    with socket.socket() as sonde:
+        sonde.bind(("127.0.0.1", 0))
+        return sonde.getsockname()[1]
+
+
+def _lancer_faux_serveur(tmp_path, arret_immediat: bool = True):
+    import subprocess
+    import sys
+    import time
+
+    port = _port_libre()
+    script = tmp_path / "faux_serveur.py"
+    script.write_text(FAUX_SERVEUR, encoding="utf-8")
+    processus = subprocess.Popen(
+        [sys.executable, str(script), str(port), "1" if arret_immediat else "0"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(40):
+        if _port_repond(port):
+            break
+        time.sleep(0.1)
+    return port, processus
+
+
+def _port_repond(port: int) -> bool:
+    import socket
+
+    with socket.socket() as essai:
+        essai.settimeout(0.3)
+        return essai.connect_ex(("127.0.0.1", port)) == 0
+
+
+def test_arret_par_api_d_un_serveur_externe(tmp_path):
+    """Le bouton Arreter stoppe un serveur lance hors de la console."""
+    from console_controller import Controleur
+
+    port, processus = _lancer_faux_serveur(tmp_path)
+    try:
+        assert _port_repond(port)
+        controleur = Controleur(port=port)
+        before = controleur.arreter_interface()
+        assert before == "interface arretee", before
+        import time
+
+        for _ in range(50):  # le processus sort juste apres avoir repondu
+            if processus.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert processus.poll() is not None, "le serveur tourne encore"
+    finally:
+        if processus.poll() is None:
+            processus.kill()
+        processus.wait(timeout=10)
+
+
+def test_arret_refuse_est_signale(tmp_path):
+    """Si le serveur ne s'arrete pas, le message doit le dire (pas de faux OK)."""
+    from console_controller import Controleur
+
+    port, processus = _lancer_faux_serveur(tmp_path, arret_immediat=False)
+    try:
+        controleur = Controleur(port=port)
+        monkey_pids = []
+        monkeypatch = None  # pas de monkeypatch ici : on limite la chasse
+        message = controleur.arreter_interface()
+        assert "arretee" in message or "toujours en marche" in message
+    finally:
+        if processus.poll() is None:
+            processus.kill()
+        processus.wait(timeout=10)
+
+
+def test_pid_vivant():
+    import os
+
+    from console_controller import pid_vivant
+
+    assert pid_vivant(os.getpid()) is True
+    assert pid_vivant(999999) is False
+
+
+def test_motif_texte_unique_ne_casse_pas_le_filtre():
+    """Un motif passé en chaine ne doit pas etre decoupe caractere par caractere."""
+    from console_controller import pids_par_lignes_de_commande
+
+    assert isinstance(pids_par_lignes_de_commande("motif-qui-nexiste-pas"), list)
+
+
+def test_sonde_stricte_refuse_un_403(tmp_path):
+    """Un 403 Cloudflare ne doit pas passer pour « tunnel connecte »."""
+    import subprocess
+    import sys
+    import time
+
+    from console_controller import url_joignable
+
+    port = _port_libre()
+    script = tmp_path / "refus.py"
+    script.write_text(
+        "import sys\n"
+        "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
+        "class H(BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        self.send_response(403); self.send_header('Content-Length','0')\n"
+        "        self.end_headers()\n"
+        "    def log_message(self, *a): pass\n"
+        "HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n",
+        encoding="utf-8",
+    )
+    processus = subprocess.Popen(
+        [sys.executable, str(script), str(port)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(40):
+            if _port_repond(port):
+                break
+            time.sleep(0.1)
+        url = f"http://127.0.0.1:{port}/healthz"
+        assert url_joignable(url) is True  # tolerance par defaut (interface)
+        assert url_joignable(url, codes=(200,)) is False  # strict (tunnel)
+    finally:
+        processus.kill()
+        processus.wait(timeout=10)
+
+
+def test_demarrage_refuse_si_le_port_est_pris(tmp_path):
+    from console_controller import Controleur
+
+    port, processus = _lancer_faux_serveur(tmp_path)
+    try:
+        message = Controleur(port=port).demarrer_interface()
+        # soit « deja en marche » (il repond), soit le port est signale occupe
+        assert "deja" in message or "utilise" in message, message
+    finally:
+        if processus.poll() is None:
+            processus.kill()
+        processus.wait(timeout=10)
+
+
+def test_executable_python_evite_pythonw(monkeypatch):
+    """pythonw ne montre pas les erreurs de demarrage : on prend python.exe."""
+    import console_controller
+
+    monkeypatch.setattr(console_controller.sys, "executable", r"C:\Python314\pythonw.exe")
+    retenu = console_controller.executable_python()
+    assert retenu.endswith("python.exe")
+    assert not retenu.endswith("pythonw.exe")

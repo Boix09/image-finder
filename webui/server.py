@@ -967,6 +967,27 @@ def create_app(
         config.save()
         return jsonify(ok=True, local_password=config.local_password)
 
+    @app.post("/api/shutdown")
+    def api_shutdown():
+        """Arret demande depuis la console (PC local uniquement).
+
+        La console ne peut pas toujours retrouver le processus (netstat ne liste
+        pas les sockets des processus utilisateur sur certains Windows) : le
+        serveur s'arrete donc lui-meme, proprement.
+        """
+        if not requete_locale():
+            raise ApiError("l'arret n'est possible que depuis ce PC", 403)
+        exiger_proprietaire()
+
+        def sortir() -> None:
+            time.sleep(0.3)  # laisse la reponse HTTP partir
+            os._exit(0)
+
+        # en test, le processus de test ne doit pas etre tue par ce fil
+        if not app.config.get("TESTING"):
+            threading.Thread(target=sortir, daemon=True).start()
+        return jsonify(ok=True, message="arret en cours")
+
     @app.post("/api/config/session")
     def api_config_session():
         exiger_proprietaire()

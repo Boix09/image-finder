@@ -249,3 +249,40 @@ def test_une_session_trop_vieille_expire(tmp_path):
     registre._enregistrer(donnees)
     assert registre.lister() == []
     assert registre.toucher(jeton) is None  # jeton refuse
+
+
+# ── arret demande par la console ──────────────────────────────────────────
+
+
+def test_arret_reserve_au_pc_local(app_securite):
+    """Depuis Internet, /api/shutdown doit etre refuse (403)."""
+    client = app_securite.test_client()
+    entete = _entete("imagefinder", "motdepasse-imagefinder")
+    assert client.get("/", headers=entete).status_code == 200
+    etat = client.get("/api/state", headers=entete).get_json()
+    reponse = client.post(
+        "/api/shutdown", json={}, headers={**entete, "X-CSRF-Token": etat["csrf"]}
+    )
+    assert reponse.status_code == 403
+    assert "ce PC" in reponse.get_json()["error"]
+
+
+def test_arret_accepte_en_local(tmp_path, library_dir, monkeypatch):
+    """En local, l'arret est accepte (le serveur sort juste apres)."""
+    from webui.server import create_app
+
+    application = create_app(
+        root=library_dir,
+        config_path=tmp_path / "web_config.json",
+        password="motdepasse-imagefinder",
+        sessions_path=tmp_path / "sessions.json",
+        security_path=tmp_path / "securite.json",
+    )
+    application.config.update(TESTING=True)
+    client = application.test_client()
+    etat = client.get("/api/state").get_json()
+    reponse = client.post(
+        "/api/shutdown", json={}, headers={"X-CSRF-Token": etat["csrf"]}
+    )
+    assert reponse.status_code == 200
+    assert reponse.get_json()["ok"] is True
