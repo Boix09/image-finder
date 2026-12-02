@@ -11,6 +11,7 @@ import collections
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -389,7 +390,8 @@ class Controleur:
 
     def __init__(self, port: int = 8420, mot_de_passe: str = "") -> None:
         self.port = port
-        self.mot_de_passe = mot_de_passe
+        # jamais vide : un demarrage sans mot de passe ouvrirait le site
+        self.mot_de_passe = (mot_de_passe or "").strip() or mot_de_passe_console()
         journal = HERE / ".state"
         self.interface = Service("interface", journal=journal / "interface.log")
         self.tunnel = Service("tunnel", journal=journal / "tunnel.log")
@@ -429,8 +431,9 @@ class Controleur:
             "--port",
             str(self.port),
         ]
-        if self.mot_de_passe:
-            commande += ["--password", self.mot_de_passe]
+        if not self.mot_de_passe:
+            return "mot de passe introuvable : impossible de demarrer en securite"
+        commande += ["--password", self.mot_de_passe]
         self.interface.demarrer(commande)
         # on attend le demarrage : un echec doit etre annonce tout de suite,
         # pas laisse dans le journal
@@ -720,6 +723,49 @@ def extraire_mot_de_passe(ligne_commande: str) -> str:
         if morceau.startswith("--password="):
             return morceau.split("=", 1)[1].strip("\"'")
     return ""
+
+
+def mot_de_passe_console() -> str:
+    """Mot de passe que la console utilise pour lancer l'interface.
+
+    Il est PERSISTANT : sans cela, chaque ouverture de la console generait un
+    nouveau mot de passe et le telephone perdait ses identifiants enregistres.
+    Ordre : .state/motdepasse.txt, puis guide/tunnel-password.txt (reprise du
+    mot de passe deja utilise), sinon generation.
+    """
+    etat = HERE / ".state" / "motdepasse.txt"
+    for chemin in (etat, HERE / "guide" / "tunnel-password.txt"):
+        try:
+            lignes = chemin.read_text(encoding="utf-8").splitlines()
+            valeur = lignes[0].strip() if lignes else ""
+        except OSError:
+            valeur = ""
+        if len(valeur) >= 8:
+            if chemin != etat:
+                _ecrire_secret(etat, valeur)
+            return valeur
+    valeur = secrets.token_urlsafe(9)
+    _ecrire_secret(etat, valeur)
+    return valeur
+
+
+def _ecrire_secret(chemin: Path, valeur: str) -> None:
+    """Ecrit un secret lisible par le seul compte Windows courant."""
+    try:
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        chemin.write_text(valeur + chr(10), encoding="utf-8")
+        if os.name == "nt":
+            _executer(
+                [
+                    _outil("icacls"),
+                    str(chemin),
+                    "/inheritance:r",
+                    "/grant:r",
+                    f"{os.environ.get('USERNAME', '')}:F",
+                ]
+            )
+    except OSError:
+        pass
 
 
 def mot_de_passe_instance_locale() -> str:

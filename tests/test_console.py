@@ -504,3 +504,72 @@ def test_surveiller_limite_les_tentatives():
         if message:
             essais += 1
     assert essais <= MAX_RELANCES * 2  # deux composants au plus
+
+
+# ── mot de passe persistant (il changeait a chaque lancement) ─────────────
+
+
+def test_mot_de_passe_console_persistant(tmp_path, monkeypatch):
+    import console_controller as cc
+
+    monkeypatch.setattr(cc, "HERE", tmp_path)
+    premier = cc.mot_de_passe_console()
+    second = cc.mot_de_passe_console()
+    assert premier == second
+    assert len(premier) >= 8
+    assert (tmp_path / ".state" / "motdepasse.txt").exists()
+
+
+def test_mot_de_passe_repris_du_fichier_du_guide(tmp_path, monkeypatch):
+    """Migration : on reprend le mot de passe deja utilise par le telephone."""
+    import console_controller as cc
+
+    monkeypatch.setattr(cc, "HERE", tmp_path)
+    (tmp_path / "guide").mkdir()
+    (tmp_path / "guide" / "tunnel-password.txt").write_text(
+        "mot-de-passe-deja-utilise\n", encoding="utf-8"
+    )
+    assert cc.mot_de_passe_console() == "mot-de-passe-deja-utilise"
+    assert (tmp_path / ".state" / "motdepasse.txt").read_text(encoding="utf-8").strip() == (
+        "mot-de-passe-deja-utilise"
+    )
+
+
+def test_demarrage_refuse_sans_mot_de_passe(monkeypatch):
+    """Jamais de --password vide : cela laissait le site sans protection."""
+    import console_controller as cc
+
+    monkeypatch.setattr(cc, "mot_de_passe_console", lambda: "")
+    controleur = cc.Controleur(port=_port_libre(), mot_de_passe="")
+    assert controleur.mot_de_passe == ""
+    message = controleur.demarrer_interface()
+    assert "impossible de demarrer" in message, message
+
+
+def test_mot_de_passe_transmis_a_l_interface(monkeypatch):
+    """La commande lancee doit contenir un mot de passe non vide.
+
+    Regression : un « --password » sans valeur faisait echouer le demarrage
+    (argparse) et laissait le site injoignable.
+    """
+    import console_controller as cc
+
+    commandes = []
+    monkeypatch.setattr(
+        cc.Service, "demarrer", lambda self, commande: commandes.append(list(commande))
+    )
+    appels = {"n": 0}
+
+    def pas_encore_lance(*args, **kwargs):
+        appels["n"] += 1
+        return appels["n"] > 1  # 1er appel : rien ne tourne, ensuite c'est parti
+
+    monkeypatch.setattr(cc, "url_joignable", pas_encore_lance)
+
+    controleur = cc.Controleur(port=9999, mot_de_passe="mot-de-passe-verifie-123")
+    controleur.demarrer_interface()
+    assert commandes, "aucune commande lancee"
+    commande = commandes[0]
+    assert "--password" in commande
+    position = commande.index("--password")
+    assert commande[position + 1] == "mot-de-passe-verifie-123"

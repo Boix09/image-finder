@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE))
 
 from console_controller import (  # noqa: E402
     Controleur,
+    mot_de_passe_console,
     mot_de_passe_depuis_environnement,
 )
 from webui.security import Limiteur  # noqa: E402
@@ -968,7 +969,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    mot_de_passe = args.password or secrets.token_urlsafe(9)
+    mot_de_passe = args.password or mot_de_passe_console()
     try:
         console = Console(args.port, mot_de_passe, autostart=not args.no_autostart)
     except Exception as exc:  # noqa: BLE001
