@@ -492,8 +492,12 @@ class Controleur:
                 return "interface arretee"
         cibles = pids_qui_ecoutent(self.port)
         if not cibles:
-            cibles = pids_par_ligne_de_commande("web_app.py", "python.exe")
-            cibles += pids_par_ligne_de_commande("web_app.py", "pythonw.exe")
+            # ATTENTION : on ne vise QUE notre port. Chercher « web_app.py »
+            # sans le port tuait l instance de production d un autre port
+            # (c est ce qui faisait mourir le site pendant les tests).
+            motif = f"web_app.py --port {self.port}"
+            cibles = pids_par_ligne_de_commande(motif, "python.exe")
+            cibles += pids_par_ligne_de_commande(motif, "pythonw.exe")
         if not cibles:
             # rien identifie : ne jamais annoncer un arret qui n'a pas eu lieu
             if url_joignable(self.url_locale, timeout=1):

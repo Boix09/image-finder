@@ -865,10 +865,13 @@ class DialogueCompte(tk.Toplevel):
 
         boutons = ttk.Frame(cadre)
         boutons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
-        ttk.Button(boutons, text="Annuler", command=self.destroy).pack(side="right")
-        ttk.Button(boutons, text="Enregistrer", command=self._valider).pack(
-            side="right", padx=6
-        )
+        self.bouton_annuler = ttk.Button(boutons, text="Annuler", command=self.destroy)
+        self.bouton_annuler.pack(side="right")
+        self.bouton_ok = ttk.Button(boutons, text="Enregistrer", command=self._valider)
+        self.bouton_ok.pack(side="right", padx=6)
+        # le calcul scrypt prend ~0,5 s : la fenetre ne doit pas sembler figee
+        self.barre = ttk.Progressbar(boutons, mode="indeterminate", length=90)
+        self._resultat: tuple[bool, str] | None = None
         self.bind("<Return>", lambda _e: self._valider())
         self.bind("<Escape>", lambda _e: self.destroy())
 
@@ -880,22 +883,49 @@ class DialogueCompte(tk.Toplevel):
                 "Comptes", "Les deux mots de passe ne sont pas identiques."
             )
             return
-        try:
-            if self.mode == "ajout":
-                self.parent.comptes.ajouter(
-                    nom, mot_de_passe, self.champ_role.get() or "lecteur"
-                )
-            else:
-                self.parent.comptes.definir_mot_de_passe(nom, mot_de_passe)
-                self.parent.sessions.fermer_tout(nom)
-        except ValueError as exc:
-            messagebox.showerror("Comptes", str(exc))
+
+        # le hachage scrypt dure ~0,5 s : on l'execute hors du fil d'affichage
+        self._resultat = None
+        self.bouton_ok.state(["disabled"])
+        self.bouton_annuler.state(["disabled"])
+        self.barre.pack(side="right", padx=6)
+        self.barre.start(12)
+        role = self.champ_role.get() or "lecteur"
+        ajout = self.mode == "ajout"
+
+        def travail() -> None:
+            try:
+                if ajout:
+                    self.parent.comptes.ajouter(nom, mot_de_passe, role)
+                    texte = f"Compte ajoute : {nom}"
+                else:
+                    self.parent.comptes.definir_mot_de_passe(nom, mot_de_passe)
+                    self.parent.sessions.fermer_tout(nom)
+                    texte = f"Mot de passe change : {nom} (sessions fermees)"
+                self._resultat = (True, texte)
+            except ValueError as exc:
+                self._resultat = (False, str(exc))
+            except Exception as exc:  # noqa: BLE001
+                self._resultat = (False, f"erreur inattendue : {exc}")
+
+        threading.Thread(target=travail, daemon=True).start()
+        self.after(150, self._verifier)
+
+    def _verifier(self) -> None:
+        if self._resultat is None:
+            self.after(150, self._verifier)
+            return
+        ok, message = self._resultat
+        self.barre.stop()
+        self.barre.pack_forget()
+        self.bouton_ok.state(["!disabled"])
+        self.bouton_annuler.state(["!disabled"])
+        if not ok:
+            messagebox.showerror("Comptes", message)
             return
         if self.apres:
             self.apres()
-        self.parent.statut.configure(
-            text=f"Compte {'ajouté' if self.mode == 'ajout' else 'mis à jour'} : {nom}"
-        )
+        self.parent.statut.configure(text=message)
         self.destroy()
 
 

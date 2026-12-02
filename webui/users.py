@@ -26,6 +26,8 @@ LONGUEUR_MIN = 8
 # des empreintes. Les empreintes plus anciennes (n=16384) restent valides et sont
 # rehachees automatiquement a la premiere connexion reussie.
 PARAMS = {"n": 65536, "r": 8, "p": 1}
+# reference pour les tests : les fixtures alle gent le hachage mais cette copie reste
+PARAMS_DEFAUT = dict(PARAMS)
 MAXMEM = 192 * 1024 * 1024
 TAILLE = 32
 
