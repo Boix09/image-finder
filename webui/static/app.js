@@ -131,6 +131,14 @@
     els.inboxToggle = $("#inboxToggle");
     els.previewToggle = $("#previewToggle");
     els.localPasswordToggle = $("#localPasswordToggle");
+    els.videosKeysToggle = $("#videosKeysToggle");
+    els.videosKeysBody = $("#videosKeysBody");
+    els.videosKeysBadge = $("#videosKeysBadge");
+    els.videosKeysStatus = $("#videosKeysStatus");
+    els.pexelsKey = $("#pexelsKey");
+    els.pexelsKeySave = $("#pexelsKeySave");
+    els.pixabayKey = $("#pixabayKey");
+    els.pixabayKeySave = $("#pixabayKeySave");
     els.sessionSelect = $("#sessionSelect");
     els.unsplashKeyField = $("#unsplashKeyField");
     els.unsplashKeyToggle = $("#unsplashKeyToggle");
@@ -435,7 +443,47 @@
 
     if (data.local_password !== undefined) {
       state.localPassword = Boolean(data.local_password);
-      if (els.localPasswordToggle) {
+      if (els.videosKeysToggle) {
+      els.videosKeysToggle.addEventListener("click", () => {
+        const ouvert = els.videosKeysToggle.getAttribute("aria-expanded") === "true";
+        els.videosKeysToggle.setAttribute("aria-expanded", String(!ouvert));
+        els.videosKeysBody.hidden = ouvert;
+      });
+    }
+
+    // cles API des sources video : enregistrement immediat
+    [
+      ["pexels", els.pexelsKey, els.pexelsKeySave],
+      ["pixabay", els.pixabayKey, els.pixabayKeySave],
+    ].forEach(([fournisseur, champ, bouton]) => {
+      if (!champ || !bouton) return;
+      bouton.addEventListener("click", async () => {
+        const cle = champ.value.trim();
+        try {
+          const donnees = await api("/api/config/api-key", {
+            method: "POST",
+            body: { provider: fournisseur, key: cle },
+          });
+          champ.value = "";
+          if (els.videosKeysStatus) {
+            els.videosKeysStatus.textContent = donnees.configured
+              ? `Cle ${fournisseur} enregistree`
+              : `Cle ${fournisseur} effacee`;
+          }
+          showToast(
+            donnees.configured
+              ? `Cle ${fournisseur} enregistree : les videos ${fournisseur} sont actives`
+              : `Cle ${fournisseur} effacee`,
+            "info",
+            5000
+          );
+        } catch (error) {
+          showToast(error.message, "error", 6000);
+        }
+      });
+    });
+
+    if (els.localPasswordToggle) {
         els.localPasswordToggle.checked = state.localPassword;
       }
     }

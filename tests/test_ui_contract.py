@@ -95,3 +95,12 @@ def test_actions_des_dossiers_ont_un_gestionnaire():
     assert buttons, "aucun bouton de dossier rendu"
     for name in sorted(buttons):
         assert f'closest(".{name}")' in script, f"pas de gestionnaire pour .{name}"
+
+
+def test_champs_de_cles_videos():
+    """Sans champ dedie, aucune source video payante ne peut etre activee."""
+    html = TEMPLATE.read_text(encoding="utf-8")
+    for identifiant in ("videosKeysField", "pexelsKey", "pixabayKey", "pexelsKeySave"):
+        assert identifiant in html, identifiant
+    script = STATIC.read_text(encoding="utf-8")
+    assert "/api/config/api-key" in script

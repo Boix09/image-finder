@@ -173,6 +173,22 @@
               <span id="unsplashKeyStatus" class="muted small"></span>
             </div>
           </div>
+          <div class="field collapsible" id="videosKeysField">
+            <button class="field-toggle" id="videosKeysToggle" type="button" aria-expanded="false">
+              <svg class="icon"><use href="#icon-chevron-down"/></svg>
+              <span>Cle API videos (Pexels, Pixabay)</span>
+              <span id="videosKeysBadge" class="badge"></span>
+            </button>
+            <div class="field-body" id="videosKeysBody" hidden>
+              <span class="field-label">Pexels — gratuite sur pexels.com/api</span>
+              <input type="password" id="pexelsKey" placeholder="Cle API Pexels">
+              <button class="btn btn-small" id="pexelsKeySave" type="button">Enregistrer</button>
+              <span class="field-label">Pixabay — gratuite sur pixabay.com/api/docs</span>
+              <input type="password" id="pixabayKey" placeholder="Cle API Pixabay">
+              <button class="btn btn-small" id="pixabayKeySave" type="button">Enregistrer</button>
+              <span id="videosKeysStatus" class="muted small"></span>
+            </div>
+          </div>
           <div class="version">Image Finder <span>v{{ version }}</span></div>
         </div>
       </div>
