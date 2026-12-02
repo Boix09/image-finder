@@ -345,3 +345,87 @@ def test_executable_python_evite_pythonw(monkeypatch):
     retenu = console_controller.executable_python()
     assert retenu.endswith("python.exe")
     assert not retenu.endswith("pythonw.exe")
+
+
+# ── retour visuel pendant une action ──────────────────────────────────────
+
+
+def test_barre_de_progression_pendant_une_action():
+    """La barre doit tourner pendant l'arret et la duree doit s'afficher."""
+    import time
+
+    import pytest
+
+    try:
+        import tkinter as tk
+
+        sonde = tk.Tk()
+        sonde.destroy()
+    except Exception:  # pas d'affichage (integration continue)
+        pytest.skip("pas d'affichage graphique disponible")
+
+    import console as module
+
+    def fausse_action() -> str:
+        time.sleep(0.6)
+        return "fausse action terminee"
+
+    application = module.Console(port=8420, mot_de_passe="", autostart=False)
+    application.geometry("+3000+3000")  # hors ecran mais affichee
+    try:
+        application.update()
+        assert application.progression.winfo_ismapped() == 0  # invisible au repos
+
+        application._agir(fausse_action, None, "Essai")
+        application.update()
+        assert application.progression.winfo_ismapped() == 1
+        assert application._action_en_cours is True
+        assert "en cours" in application.statut.cget("text")
+
+        limite = time.time() + 5
+        while application._action_en_cours and time.time() < limite:
+            application.update()
+            time.sleep(0.05)
+        application.update()
+        texte = application.statut.cget("text")
+        assert "fausse action terminee" in texte
+        assert " s)" in texte, "la duree mesuree doit etre affichee"
+        assert application.progression.winfo_ismapped() == 0
+    finally:
+        application.destroy()
+
+
+def test_double_clic_ignore_pendant_une_action():
+    """Un second clic pendant l'action ne doit pas lancer deux arrets."""
+    import time
+
+    import pytest
+
+    try:
+        import tkinter as tk
+
+        sonde = tk.Tk()
+        sonde.destroy()
+    except Exception:
+        pytest.skip("pas d'affichage graphique disponible")
+
+    import console as module
+
+    compteur = []
+
+    def action_lente() -> str:
+        compteur.append(1)
+        time.sleep(0.5)
+        return "fait"
+
+    application = module.Console(port=8420, mot_de_passe="", autostart=False)
+    try:
+        application._agir(action_lente, None, "Essai")
+        application._agir(action_lente, None, "Essai")  # doit etre ignore
+        limite = time.time() + 4
+        while application._action_en_cours and time.time() < limite:
+            application.update()
+            time.sleep(0.05)
+        assert len(compteur) == 1
+    finally:
+        application.destroy()

@@ -15,6 +15,7 @@ import argparse
 import secrets
 import sys
 import threading
+import time
 import queue
 import webbrowser
 from pathlib import Path
@@ -126,8 +127,15 @@ class Console(tk.Tk):
         self._bloc_connexions(onglet_comptes)
         self._bloc_journal(onglet_journal)
 
-        self.statut = ttk.Label(cadre, text=self._derniere_action, style="Info.TLabel")
-        self.statut.pack(fill="x", pady=(8, 0))
+        bas = ttk.Frame(cadre)
+        bas.pack(fill="x", pady=(8, 0))
+        self.statut = ttk.Label(bas, text=self._derniere_action, style="Info.TLabel")
+        self.statut.pack(side="left", fill="x", expand=True)
+        self.progression = ttk.Progressbar(bas, mode="indeterminate", length=150)
+        self.progression.pack(side="right", padx=(10, 0))
+        self.progression.pack_forget()  # invisible au repos
+        self._action_en_cours = False
+        self._bouton_actif = None
 
     # ── onglet controle ───────────────────────────────────────────────
     def _bloc_interface(self, parent: ttk.Frame) -> None:
@@ -145,16 +153,20 @@ class Console(tk.Tk):
 
         boutons = ttk.Frame(bloc)
         boutons.pack(fill="x", pady=(8, 0))
-        ttk.Button(
-            boutons,
-            text="Démarrer",
-            command=lambda: self._agir(self.controleur.demarrer_interface),
-        ).pack(side="left")
-        ttk.Button(
-            boutons,
-            text="Arrêter",
-            command=lambda: self._agir(self.controleur.arreter_interface),
-        ).pack(side="left", padx=6)
+        demarrer_interface = ttk.Button(boutons, text="Démarrer")
+        demarrer_interface.configure(
+            command=lambda: self._agir(
+                self.controleur.demarrer_interface, demarrer_interface, "Démarrage du serveur"
+            )
+        )
+        demarrer_interface.pack(side="left")
+        arreter_interface = ttk.Button(boutons, text="Arrêter")
+        arreter_interface.configure(
+            command=lambda: self._agir(
+                self.controleur.arreter_interface, arreter_interface, "Arrêt du serveur"
+            )
+        )
+        arreter_interface.pack(side="left", padx=6)
         ttk.Button(boutons, text="Ouvrir dans le navigateur", command=self._ouvrir).pack(
             side="left"
         )
@@ -178,16 +190,20 @@ class Console(tk.Tk):
 
         boutons = ttk.Frame(bloc)
         boutons.pack(fill="x", pady=(8, 0))
-        ttk.Button(
-            boutons,
-            text="Démarrer",
-            command=lambda: self._agir(self.controleur.demarrer_tunnel),
-        ).pack(side="left")
-        ttk.Button(
-            boutons,
-            text="Arrêter",
-            command=lambda: self._agir(self.controleur.arreter_tunnel),
-        ).pack(side="left", padx=6)
+        demarrer_tunnel = ttk.Button(boutons, text="Démarrer")
+        demarrer_tunnel.configure(
+            command=lambda: self._agir(
+                self.controleur.demarrer_tunnel, demarrer_tunnel, "Démarrage du tunnel"
+            )
+        )
+        demarrer_tunnel.pack(side="left")
+        arreter_tunnel = ttk.Button(boutons, text="Arrêter")
+        arreter_tunnel.configure(
+            command=lambda: self._agir(
+                self.controleur.arreter_tunnel, arreter_tunnel, "Arrêt du tunnel"
+            )
+        )
+        arreter_tunnel.pack(side="left", padx=6)
         ttk.Button(boutons, text="Copier l'adresse", command=self._copier_adresse).pack(
             side="left"
         )
@@ -319,22 +335,51 @@ class Console(tk.Tk):
             self.zones[nom] = texte
 
     # ── actions ───────────────────────────────────────────────────────
-    def _agir(self, action) -> None:
-        """Lance une action (demarrage, arret) hors du fil d'affichage."""
-        self.statut.configure(text="En cours...")
+    def _agir(self, action, bouton=None, libelle: str = "Action") -> None:
+        """Lance une action (demarrage, arret) hors du fil d'affichage.
+
+        Une barre de progression tourne pendant l'operation (l'arret dure de 1 a
+        8 secondes), le bouton concerne est desactive pour eviter un double clic,
+        et la duree mesuree est affichee a la fin.
+        """
+        if self._action_en_cours:
+            return
+        self._action_en_cours = True
+        self._bouton_actif = bouton
+        if bouton is not None:
+            bouton.state(["disabled"])
+        self.statut.configure(text=f"{libelle} en cours...")
+        self.progression.pack(side="right", padx=(10, 0))
+        self.progression.start(12)
+        depart = time.perf_counter()
 
         def tache() -> None:
             try:
                 message = action()
             except Exception as exc:  # noqa: BLE001
                 message = f"erreur : {exc}"
-            self._file.put(("message", message))
+            self._file.put(("message", message, time.perf_counter() - depart))
 
         threading.Thread(target=tache, daemon=True).start()
 
+    def _fin_action(self) -> None:
+        self.progression.stop()
+        self.progression.pack_forget()
+        self._action_en_cours = False
+        if self._bouton_actif is not None:
+            try:
+                self._bouton_actif.state(["!disabled"])
+            except tk.TclError:
+                pass  # bouton detruit (fermeture de la fenetre)
+            self._bouton_actif = None
+
     def _demarrer_tout(self) -> None:
-        self._agir(self.controleur.demarrer_interface)
-        self.after(2500, lambda: self._agir(self.controleur.demarrer_tunnel))
+        def tout() -> str:
+            premier = self.controleur.demarrer_interface()
+            second = self.controleur.demarrer_tunnel()
+            return f"{premier} · {second}"
+
+        self._agir(tout, None, "Demarrage complet")
 
     def _sous_domaines(self) -> None:
         """Un sous-domaine par compte, sur le domaine du tunnel nomme."""
@@ -379,12 +424,19 @@ class Console(tk.Tk):
             "Configuration ecrite et DNS mis a jour :" + chr(10) * 2 + details
             + chr(10) * 2 + "Le tunnel redemarre pour appliquer les nouvelles adresses.",
         )
-        self._agir(self.controleur.arreter_tunnel)
-        self.after(1500, lambda: self._agir(self.controleur.demarrer_tunnel))
+        def jetable() -> str:
+            self.controleur.arreter_tunnel()
+            return self.controleur.demarrer_tunnel(jetable=True)
+
+        self._agir(jetable, None, "Ouverture d'un tunnel jetable")
 
 
     def _tunnel_jetable(self) -> None:
-        self._agir(lambda: self.controleur.demarrer_tunnel(jetable=True))
+        self._agir(
+            lambda: self.controleur.demarrer_tunnel(jetable=True),
+            None,
+            "Ouverture d'un tunnel jetable",
+        )
 
     def _ouvrir(self) -> None:
         webbrowser.open(self.controleur.url_locale)
@@ -602,7 +654,12 @@ class Console(tk.Tk):
                 if message[0] == "etat":
                     self._appliquer_etat(*message[1:])
                 elif message[0] == "message":
-                    self.statut.configure(text=message[1])
+                    self._fin_action()
+                    duree = message[2] if len(message) > 2 else None
+                    texte = message[1]
+                    if isinstance(duree, (int, float)):
+                        texte = f"{texte}  ({duree:.1f} s)"
+                    self.statut.configure(text=texte)
                 elif message[0] == "erreur":
                     self.statut.configure(text=f"erreur : {message[1]}")
         except queue.Empty:

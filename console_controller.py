@@ -171,17 +171,38 @@ def pids_par_lignes_de_commande(motifs: list[str], nom_processus: str = "") -> l
     if isinstance(motifs, str):  # garde-fou : sinon on filtre caractere par caractere
         motifs = [motifs]
     conditions = " -or ".join(f"$_.CommandLine -like '*{motif}*'" for motif in motifs)
+    # On exclut la session 0 : c'est celle des services Windows. Le vieux
+    # service « Cloudflared » (autre tunnel) y tourne et ne doit JAMAIS etre
+    # arrete par cette console.
     filtre = (
         "$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
         "Get-CimInstance Win32_Process"
         + (f" -Filter \"name='{nom_processus}'\"" if nom_processus else "")
         + f" | Where-Object {{ {conditions} }}"
-        + " | ForEach-Object { $_.ProcessId }"
+        + " | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue;"
+        + " if ($p -and $p.SessionId -ne 0) { $_.ProcessId } }"
     )
     return sorted(
         {
             int(ligne)
             for ligne in _executer(["powershell", "-NoProfile", "-Command", filtre]).split()
+            if ligne.strip().isdigit()
+        }
+    )
+
+
+def pids_sessionele(nom_processus: str) -> list[int]:
+    """PID d'un programme lance dans notre session (jamais ceux des services)."""
+    script = (
+        "$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+        f"Get-Process -Name '{nom_processus.replace('.exe', '')}' "
+        "-ErrorAction SilentlyContinue | "
+        "Where-Object { $_.SessionId -ne 0 } | ForEach-Object { $_.Id }"
+    )
+    return sorted(
+        {
+            int(ligne)
+            for ligne in _executer(["powershell", "-NoProfile", "-Command", script]).split()
             if ligne.strip().isdigit()
         }
     )
@@ -491,6 +512,12 @@ class Controleur:
     def demarrer_tunnel(self, jetable: bool = False) -> str:
         if self.tunnel.vivant:
             return "tunnel deja en marche"
+        # un cloudflared orphelin (console fermee brutalement) ne doit pas etre
+        # double : Cloudflare accepte plusieurs connecteurs, mais le bouton
+        # Arreter et le journal deviennent illisibles.
+        if pids_par_lignes_de_commande([NOM_TUNNEL, CONFIG_TUNNEL.name], "cloudflared.exe"):
+            self.tunnel.externe = True
+            return "tunnel deja en marche (processus existant)"
         # verification fraiche : le cache de la sonde peut dater d'avant un arret
         if self.sonde_publique(intervalle=0):
             self.tunnel.externe = True
@@ -532,6 +559,10 @@ class Controleur:
                 return "tunnel arrete"
         motifs = [NOM_TUNNEL, CONFIG_TUNNEL.name, f":{self.port}"]
         cibles = pids_par_lignes_de_commande(motifs, "cloudflared.exe")
+        if not cibles:
+            # ligne de commande illisible (droits) : on prend les cloudflared de
+            # notre session, en laissant la session 0 (services) intacte
+            cibles = pids_sessionele("cloudflared.exe")
         for pid in cibles:
             tuer_pid(pid)
         self.tunnel.externe = False
